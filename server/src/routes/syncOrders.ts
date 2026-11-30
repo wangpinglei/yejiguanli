@@ -195,29 +195,42 @@ function findOrCreatePersonnelId(
   if (existing) return existing
   if (!unitId) return ''
 
+  const unitOk = db
+    .prepare('SELECT id FROM sales_units WHERE id = ? LIMIT 1')
+    .get(unitId) as { id?: string } | undefined
+  if (!unitOk?.id) return ''
+
   const id = generateId('per')
   const startDate =
     (hireDate && /^\d{4}-\d{2}-\d{2}/.test(hireDate) ? hireDate.slice(0, 10) : '')
     || new Date().toISOString().slice(0, 10)
-  db.prepare(`
-    INSERT INTO personnel (
-      id, name, sales_unit_id, position, phone, email, salary,
-      social_insurance, housing_fund, hire_date, resign_date, status
-    ) VALUES (?, ?, ?, '', '', '', '{}', 0, 0, ?, NULL, 'active')
-  `).run(id, n, unitId, startDate)
-  db.prepare(`
-    INSERT INTO personnel_unit_assignments (
-      id, personnel_id, sales_unit_id, start_date, end_date, remark, created_at,
-      operator, operator_id
-    ) VALUES (?, ?, ?, ?, NULL, ?, datetime('now'), '', '')
-  `).run(
-    generateId('pua'),
-    id,
-    unitId,
-    startDate,
-    '生态圈同步自动建档',
-  )
-  return id
+  try {
+    const tx = db.transaction(() => {
+      db.prepare(`
+        INSERT INTO personnel (
+          id, name, sales_unit_id, position, phone, email, salary,
+          social_insurance, housing_fund, hire_date, resign_date, status
+        ) VALUES (?, ?, ?, '', '', '', '{}', 0, 0, ?, NULL, 'active')
+      `).run(id, n, unitId, startDate)
+      db.prepare(`
+        INSERT INTO personnel_unit_assignments (
+          id, personnel_id, sales_unit_id, start_date, end_date, remark, created_at,
+          operator, operator_id
+        ) VALUES (?, ?, ?, ?, NULL, ?, datetime('now'), '', '')
+      `).run(
+        generateId('pua'),
+        id,
+        unitId,
+        startDate,
+        '生态圈同步自动建档',
+      )
+    })
+    tx()
+    return id
+  } catch {
+    // 外键/唯一约束等失败时不阻断整单同步，回退为未匹配人员
+    return findPersonnelId(db, n, unitId)
+  }
 }
 
 function findOrCreateProductId(
@@ -516,11 +529,19 @@ function applySyncOrderBatch(
       skipped++
       const reason = err instanceof Error ? err.message : String(err)
       errors.push(reason)
+      let orderFields: ReturnType<typeof orderFailureFields> | undefined
+      try {
+        const maybe = normalizeOrder(raw)
+        if (maybe) orderFields = orderFailureFields(maybe)
+      } catch {
+        // ignore
+      }
       logSyncOrderFailure({
         reason,
         code: 'db_error',
         source,
         raw,
+        order: orderFields,
       })
     }
   }
