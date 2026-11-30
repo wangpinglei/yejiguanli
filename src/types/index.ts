@@ -13,6 +13,15 @@ export type UserRole =
 /** 销售单位运营状态：运营中 / 已停用 */
 export type SalesUnitStatus = "active" | "inactive";
 
+/** 销售单位所属战区 */
+export type SalesUnitTheater =
+  | "east"
+  | "south"
+  | "west"
+  | "central"
+  | "north"
+  | "other";
+
 // 销售单位（公司/部门/团队）
 export interface SalesUnit {
   id: string;
@@ -29,12 +38,14 @@ export interface SalesUnit {
   openedAt: string;
   /** 停用日期 YYYY-MM-DD；运营中可为空 */
   closedAt: string;
-  // 角色分配（人名在创建单位时录入；登录权限在「权限分配」中开通）
-  groupAdminId?: string; // 集团管理用户ID（有登录账号时关联）
+  /** 所属战区：东/南/西/中/北/其他 */
+  theater: SalesUnitTheater;
+  // 管理人员姓名（从人员名单点选，仅展示；登录权限另在「权限分配」开通）
+  groupAdminId?: string; // 兼容旧数据
   militaryCadreId?: string;
   orgDeptId?: string;
   unitLeaderId?: string;
-  groupAdminName?: string; // 集团管理人名
+  groupAdminName?: string;
   militaryCadreName?: string;
   orgDeptName?: string;
   unitLeaderName?: string;

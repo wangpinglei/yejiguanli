@@ -22,6 +22,21 @@ function todayYmd(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
+function normalizeTheater(value: unknown): string {
+  const v = String(value || "").trim().toLowerCase();
+  if (
+    v === "east"
+    || v === "south"
+    || v === "west"
+    || v === "central"
+    || v === "north"
+    || v === "other"
+  ) {
+    return v;
+  }
+  return "other";
+}
+
 // GET /api/sales-units - 获取销售单位列表（按权限过滤；含停用，前端再筛日常可选）
 router.get("/", (req, res) => {
   const db = getDb();
@@ -42,7 +57,7 @@ router.post("/", requireEditPermission, (req, res) => {
     name, type, address, contact, contactPhone, description,
     groupAdminId, militaryCadreId, orgDeptId, unitLeaderId,
     groupAdminName, militaryCadreName, orgDeptName, unitLeaderName,
-    status, openedAt, closedAt,
+    status, openedAt, closedAt, theater,
   } = req.body;
   if (!name) {
     return res.status(400).json({ error: "单位名称不能为空" });
@@ -53,6 +68,7 @@ router.post("/", requireEditPermission, (req, res) => {
   const nextClosed = nextStatus === "inactive"
     ? (normalizeDate(closedAt) || todayYmd())
     : "";
+  const nextTheater = normalizeTheater(theater);
 
   const id = generateId("unit");
   const db = getDb();
@@ -61,14 +77,14 @@ router.post("/", requireEditPermission, (req, res) => {
       id, name, type, address, contact, contact_phone, description,
       group_admin_id, military_cadre_id, org_dept_id, unit_leader_id,
       group_admin_name, military_cadre_name, org_dept_name, unit_leader_name,
-      status, opened_at, closed_at
+      status, opened_at, closed_at, theater
     )
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     id, name, type || "company", address || "", contact || "", contactPhone || "", description || "",
     groupAdminId || null, militaryCadreId || null, orgDeptId || null, unitLeaderId || null,
     groupAdminName || "", militaryCadreName || "", orgDeptName || "", unitLeaderName || "",
-    nextStatus, nextOpened, nextClosed,
+    nextStatus, nextOpened, nextClosed, nextTheater,
   );
 
   const row = db.prepare("SELECT * FROM sales_units WHERE id = ?").get(id);
@@ -82,7 +98,7 @@ router.put("/:id", requireEditPermission, (req, res) => {
     name, type, address, contact, contactPhone, description,
     groupAdminId, militaryCadreId, orgDeptId, unitLeaderId,
     groupAdminName, militaryCadreName, orgDeptName, unitLeaderName,
-    status, openedAt, closedAt,
+    status, openedAt, closedAt, theater,
   } = req.body;
 
   const db = getDb();
@@ -109,13 +125,16 @@ router.put("/:id", requireEditPermission, (req, res) => {
   if (nextStatus === "active") {
     nextClosed = closedAt !== undefined ? normalizeDate(closedAt) : "";
   }
+  const nextTheater = theater !== undefined
+    ? normalizeTheater(theater)
+    : normalizeTheater(existing.theater);
 
   db.prepare(`
     UPDATE sales_units SET
       name = ?, type = ?, address = ?, contact = ?, contact_phone = ?, description = ?,
       group_admin_id = ?, military_cadre_id = ?, org_dept_id = ?, unit_leader_id = ?,
       group_admin_name = ?, military_cadre_name = ?, org_dept_name = ?, unit_leader_name = ?,
-      status = ?, opened_at = ?, closed_at = ?
+      status = ?, opened_at = ?, closed_at = ?, theater = ?
     WHERE id = ?
   `).run(
     name ?? existing.name,
@@ -135,6 +154,7 @@ router.put("/:id", requireEditPermission, (req, res) => {
     nextStatus,
     nextOpened,
     nextClosed,
+    nextTheater,
     id,
   );
 

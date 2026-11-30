@@ -32,6 +32,14 @@ export interface AuthUser {
   permissions: UserPermissions;
 }
 
+export type SalesUnitTheater =
+  | "east"
+  | "south"
+  | "west"
+  | "central"
+  | "north"
+  | "other";
+
 export interface SalesUnit {
   id: string;
   name: string;
@@ -41,6 +49,7 @@ export interface SalesUnit {
   contactPhone: string;
   description: string;
   createdAt: string;
+  theater?: SalesUnitTheater;
   groupAdminId?: string;
   militaryCadreId?: string;
   orgDeptId?: string;

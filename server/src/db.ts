@@ -563,6 +563,8 @@ function initSchema() {
     { name: "status", ddl: "status TEXT DEFAULT 'active'" },
     { name: "opened_at", ddl: "opened_at TEXT DEFAULT ''" },
     { name: "closed_at", ddl: "closed_at TEXT DEFAULT ''" },
+    // east/south/west/central/north/other；历史数据默认 other
+    { name: "theater", ddl: "theater TEXT DEFAULT 'other'" },
   ]);
 
   ensureColumns("users", [
@@ -2060,6 +2062,21 @@ export function rowToUser(row: any): SystemUser {
   };
 }
 
+function normalizeSalesUnitTheater(value: unknown): string {
+  const v = String(value || "").trim().toLowerCase();
+  if (
+    v === "east"
+    || v === "south"
+    || v === "west"
+    || v === "central"
+    || v === "north"
+    || v === "other"
+  ) {
+    return v;
+  }
+  return "other";
+}
+
 export function rowToSalesUnit(row: any) {
   const status = row.status === "inactive" ? "inactive" : "active";
   return {
@@ -2074,6 +2091,7 @@ export function rowToSalesUnit(row: any) {
     status,
     openedAt: row.opened_at || (row.created_at ? String(row.created_at).slice(0, 10) : ""),
     closedAt: row.closed_at || "",
+    theater: normalizeSalesUnitTheater(row.theater),
     groupAdminId: row.group_admin_id || undefined,
     militaryCadreId: row.military_cadre_id || undefined,
     orgDeptId: row.org_dept_id || undefined,

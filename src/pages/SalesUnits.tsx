@@ -8,12 +8,17 @@ import { formatCurrency, getYearMonth } from "@/lib/format";
 import { getTotalSalaryCost, filterByMonth, isPersonnelOnDutyInMonth } from "@/lib/salary";
 import { getEffectiveConfirmAmount, getEffectiveManualCost } from "@/lib/confirmAmount";
 import { calcSaleSettlementIncome } from "@/lib/settlement";
-import type { SalesUnit, SalesUnitStatus } from "@/types";
+import type { SalesUnit, SalesUnitStatus, SalesUnitTheater } from "@/types";
 import {
   getSalesUnitStatusLabel,
   isSalesUnitActive,
   todayYmd,
 } from "@/lib/salesUnitStatus";
+import {
+  SALES_UNIT_THEATER_OPTIONS,
+  getSalesUnitTheaterLabel,
+  normalizeSalesUnitTheater,
+} from "@/lib/salesUnitTheater";
 import {
   Plus,
   Search,
@@ -66,26 +71,47 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 
-function RoleNameInput({
+const NONE_PERSON = "__none__";
+
+/** 从人员名单点选姓名（仅展示用，不开通账号） */
+function PersonnelNameSelect({
   label,
   value,
   onChange,
-  hint,
+  options,
 }: {
   label: string;
   value: string;
   onChange: (v: string) => void;
-  hint?: string;
+  options: string[];
 }) {
+  const current = (value || "").trim();
+  const names = Array.from(
+    new Set([
+      ...options.map((n) => n.trim()).filter(Boolean),
+      ...(current ? [current] : []),
+    ]),
+  ).sort((a, b) => a.localeCompare(b, "zh-CN"));
+
   return (
     <div className="space-y-2">
       <Label>{label}</Label>
-      <Input
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        placeholder={`请输入${label}姓名`}
-      />
-      {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
+      <Select
+        value={current || NONE_PERSON}
+        onValueChange={(v) => onChange(v === NONE_PERSON ? "" : v)}
+      >
+        <SelectTrigger>
+          <SelectValue placeholder={`请选择${label}`} />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value={NONE_PERSON}>未指定</SelectItem>
+          {names.map((name) => (
+            <SelectItem key={name} value={name}>
+              {name}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
     </div>
   );
 }
@@ -117,6 +143,8 @@ export default function SalesUnits() {
   const [search, setSearch] = useState("");
   /** all | active | inactive */
   const [statusFilter, setStatusFilter] = useState<"all" | "active" | "inactive">("active");
+  /** all | east | ... | other */
+  const [theaterFilter, setTheaterFilter] = useState<"all" | SalesUnitTheater>("all");
   /** none | desc | asc — 利润排序 */
   const [profitSortOrder, setProfitSortOrder] = useState<"none" | "desc" | "asc">("none");
   /** 与盈亏分析同口径：按月看净利润 */
@@ -133,11 +161,36 @@ export default function SalesUnits() {
     status: "active" as SalesUnitStatus,
     openedAt: todayYmd(),
     closedAt: "",
+    theater: "other" as SalesUnitTheater,
     groupAdminName: "",
     militaryCadreName: "",
     orgDeptName: "",
     unitLeaderName: "",
   });
+
+  /** 点选管理人员用：优先本单位在职人员，再补全其他可见人员姓名 */
+  const personnelNameOptions = useMemo(() => {
+    const unitId = editingUnit?.id;
+    const onDuty = personnel.filter((p) => {
+      const st = String(p.status || "").toLowerCase();
+      return st !== "resigned" && st !== "离职";
+    });
+    const preferred = unitId
+      ? onDuty.filter((p) => p.salesUnitId === unitId)
+      : onDuty;
+    const rest = unitId
+      ? onDuty.filter((p) => p.salesUnitId !== unitId)
+      : [];
+    const names: string[] = [];
+    const seen = new Set<string>();
+    for (const p of [...preferred, ...rest]) {
+      const n = (p.name || "").trim();
+      if (!n || seen.has(n)) continue;
+      seen.add(n);
+      names.push(n);
+    }
+    return names;
+  }, [personnel, editingUnit?.id]);
 
   // 按角色筛选用户
   const getUserName = (id?: string) => (id ? users.find((u) => u.id === id)?.name || users.find((u) => u.id === id)?.username || "-" : "-");
@@ -167,11 +220,17 @@ export default function SalesUnits() {
     const q = search.toLowerCase();
     return salesUnits.filter((u) => {
       if (q && !u.name.toLowerCase().includes(q)) return false;
-      if (statusFilter === "active") return isSalesUnitActive(u);
-      if (statusFilter === "inactive") return !isSalesUnitActive(u);
+      if (statusFilter === "active" && !isSalesUnitActive(u)) return false;
+      if (statusFilter === "inactive" && isSalesUnitActive(u)) return false;
+      if (
+        theaterFilter !== "all"
+        && normalizeSalesUnitTheater(u.theater) !== theaterFilter
+      ) {
+        return false;
+      }
       return true;
     });
-  }, [salesUnits, search, statusFilter]);
+  }, [salesUnits, search, statusFilter, theaterFilter]);
 
   const teamMgmtContext = useMemo(
     () => ({
@@ -334,6 +393,7 @@ export default function SalesUnits() {
       status: "active",
       openedAt: todayYmd(),
       closedAt: "",
+      theater: "other",
       groupAdminName: "",
       militaryCadreName: "",
       orgDeptName: "",
@@ -350,6 +410,7 @@ export default function SalesUnits() {
       status: unit.status === "inactive" ? "inactive" : "active",
       openedAt: unit.openedAt || (unit.createdAt || "").slice(0, 10) || todayYmd(),
       closedAt: unit.closedAt || "",
+      theater: normalizeSalesUnitTheater(unit.theater),
       groupAdminName: unit.groupAdminName || getUserName(unit.groupAdminId).replace(/^-$/, ""),
       militaryCadreName: unit.militaryCadreName || getUserName(unit.militaryCadreId).replace(/^-$/, ""),
       orgDeptName: unit.orgDeptName || getUserName(unit.orgDeptId).replace(/^-$/, ""),
@@ -384,14 +445,16 @@ export default function SalesUnits() {
       status: form.status,
       openedAt: form.openedAt,
       closedAt: form.status === "inactive" ? form.closedAt : "",
+      theater: normalizeSalesUnitTheater(form.theater),
       groupAdminName,
       militaryCadreName,
       orgDeptName,
       unitLeaderName,
-      groupAdminId: resolveUserIdByName(groupAdminName, "group_admin"),
-      militaryCadreId: resolveUserIdByName(militaryCadreName, "military_cadre"),
-      orgDeptId: resolveUserIdByName(orgDeptName, "org_department"),
-      unitLeaderId: resolveUserIdByName(unitLeaderName, "unit_leader"),
+      // 仅按已有登录账号软关联；无账号则为空，不自动开通
+      groupAdminId: resolveUserIdByName(groupAdminName, "group_admin") || null,
+      militaryCadreId: resolveUserIdByName(militaryCadreName, "military_cadre") || null,
+      orgDeptId: resolveUserIdByName(orgDeptName, "org_department") || null,
+      unitLeaderId: resolveUserIdByName(unitLeaderName, "unit_leader") || null,
     };
     try {
       if (editingUnit) {
@@ -455,6 +518,24 @@ export default function SalesUnits() {
             <SelectItem value="all">全部状态</SelectItem>
           </SelectContent>
         </Select>
+        <Select
+          value={theaterFilter}
+          onValueChange={(v) =>
+            setTheaterFilter(v as "all" | SalesUnitTheater)
+          }
+        >
+          <SelectTrigger className="w-36">
+            <SelectValue placeholder="战区" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">全部战区</SelectItem>
+            {SALES_UNIT_THEATER_OPTIONS.map((o) => (
+              <SelectItem key={o.value} value={o.value}>
+                {o.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
         <div className="flex items-center gap-2">
           <CalendarDays className="h-4 w-4 text-muted-foreground" />
           <Select value={selectedMonth} onValueChange={setSelectedMonth}>
@@ -484,6 +565,7 @@ export default function SalesUnits() {
               <TableHeader>
                 <TableRow>
                   <TableHead>单位名称</TableHead>
+                  <TableHead>战区</TableHead>
                   <TableHead>状态</TableHead>
                   <TableHead>军工干部</TableHead>
                   <TableHead>组织部</TableHead>
@@ -529,6 +611,9 @@ export default function SalesUnits() {
                             <p className="text-xs text-muted-foreground">{unit.description}</p>
                           </div>
                         </div>
+                      </TableCell>
+                      <TableCell className="text-sm">
+                        {getSalesUnitTheaterLabel(unit.theater)}
                       </TableCell>
                       <TableCell>
                         <Badge
@@ -637,7 +722,7 @@ export default function SalesUnits() {
 
             <div className="rounded-lg border p-4 space-y-4">
               <p className="text-sm font-semibold">运营状态</p>
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
                 <div className="space-y-2">
                   <Label>状态 *</Label>
                   <Select
@@ -664,6 +749,26 @@ export default function SalesUnits() {
                   </Select>
                 </div>
                 <div className="space-y-2">
+                  <Label>所属战区 *</Label>
+                  <Select
+                    value={form.theater}
+                    onValueChange={(v) =>
+                      setForm({ ...form, theater: v as SalesUnitTheater })
+                    }
+                  >
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {SALES_UNIT_THEATER_OPTIONS.map((o) => (
+                        <SelectItem key={o.value} value={o.value}>
+                          {o.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-2">
                   <Label>开始运营日期 *</Label>
                   <Input
                     type="date"
@@ -686,27 +791,30 @@ export default function SalesUnits() {
               </p>
             </div>
 
-            {/* 角色分配：录入人名 */}
+            {/* 管理人员：从人员名单点选姓名，仅展示，不开通账号 */}
             <div className="rounded-lg border p-4 space-y-4">
-              <p className="text-sm font-semibold">管理人员（录入人名）</p>
+              <p className="text-sm font-semibold">管理人员（展示）</p>
               <p className="text-xs text-muted-foreground">
-                在此填写各角色负责人姓名。登录账号与操作权限请到「权限分配」中开通。
+                从人员名单中点选姓名即可，仅用于单位信息展示，不会开通登录账号。
               </p>
               <div className="grid grid-cols-2 gap-4">
-                <RoleNameInput
+                <PersonnelNameSelect
                   label="军工干部"
                   value={form.militaryCadreName}
                   onChange={(v) => setForm({ ...form, militaryCadreName: v })}
+                  options={personnelNameOptions}
                 />
-                <RoleNameInput
+                <PersonnelNameSelect
                   label="组织部"
                   value={form.orgDeptName}
                   onChange={(v) => setForm({ ...form, orgDeptName: v })}
+                  options={personnelNameOptions}
                 />
-                <RoleNameInput
+                <PersonnelNameSelect
                   label="单位负责人"
                   value={form.unitLeaderName}
                   onChange={(v) => setForm({ ...form, unitLeaderName: v })}
+                  options={personnelNameOptions}
                 />
               </div>
             </div>
