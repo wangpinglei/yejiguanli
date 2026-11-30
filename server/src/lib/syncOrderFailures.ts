@@ -1,4 +1,4 @@
-import { generateId, getDb } from '../db'
+import { generateId, getDb, runInTransaction } from '../db'
 
 type SyncOrderFailureFields = {
   orderId?: string
@@ -154,13 +154,12 @@ export function deleteSyncOrderFailuresByIds(ids: string[]): number {
   const db = getDb()
   const stmt = db.prepare('DELETE FROM sync_order_failures WHERE id = ?')
   let n = 0
-  const run = db.transaction((list: string[]) => {
-    for (const id of list) {
+  runInTransaction(() => {
+    for (const id of ids) {
       const info = stmt.run(id)
       n += Number(info.changes) || 0
     }
   })
-  run(ids)
   return n
 }
 

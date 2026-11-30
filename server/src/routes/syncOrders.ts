@@ -1,6 +1,12 @@
 import { createHash } from 'crypto'
 import { Router, Request, Response } from 'express'
-import { getDb, generateId, rowToSalesRecord, findProductRowByNameOrAlias } from '../db'
+import {
+  getDb,
+  generateId,
+  runInTransaction,
+  rowToSalesRecord,
+  findProductRowByNameOrAlias,
+} from '../db'
 import { resolveCostOverrideForNewSale } from '../lib/activityCost'
 import { parsePerformanceSplitText } from '../lib/parsePerformanceSplit'
 import { normalizeSaleDate } from '../lib/saleDate'
@@ -205,7 +211,7 @@ function findOrCreatePersonnelId(
     (hireDate && /^\d{4}-\d{2}-\d{2}/.test(hireDate) ? hireDate.slice(0, 10) : '')
     || new Date().toISOString().slice(0, 10)
   try {
-    const tx = db.transaction(() => {
+    runInTransaction(() => {
       db.prepare(`
         INSERT INTO personnel (
           id, name, sales_unit_id, position, phone, email, salary,
@@ -225,7 +231,6 @@ function findOrCreatePersonnelId(
         '生态圈同步自动建档',
       )
     })
-    tx()
     return id
   } catch {
     // 外键/唯一约束等失败时不阻断整单同步，回退为未匹配人员
