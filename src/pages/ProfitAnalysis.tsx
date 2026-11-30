@@ -18,6 +18,12 @@ import {
   getEstimatedManualCost,
   getEffectiveManualCost,
 } from "@/lib/confirmAmount";
+import {
+  buildSalaryEstimateCostPayload,
+  excludeSalaryEstimateCostRecords,
+  findSalaryEstimateCostRecord,
+  resolveSalaryCostAmounts,
+} from "@/lib/salaryEstimateCost";
 import { isSalesUnitOperatingInMonth } from "@/lib/salesUnitStatus";
 import {
   listRecurringYearMonths,
@@ -27,7 +33,7 @@ import type { CostRecord, CostSettlement, RevenueSettlement } from "@/types";
 import {
   TrendingUp, DollarSign, Award, AlertTriangle,
   ChevronDown, ChevronRight, Pencil, Receipt, CheckCircle2, Clock,
-  Calculator, Download,
+  Calculator, Download, Upload,
 } from "lucide-react";
 import {
   Card, CardContent, CardDescription, CardHeader, CardTitle,
@@ -72,6 +78,7 @@ export default function ProfitAnalysis() {
     upsertRevenueSettlement,
     deleteRevenueSettlement,
     upsertCostSettlement,
+    addCostRecord,
     updateCostRecord,
     productPersonCommissions,
     teamMgmtCommissionRules,
@@ -79,6 +86,11 @@ export default function ProfitAnalysis() {
   } = useData();
   const { user } = useAuth();
   const { visibleSalesUnits: salesUnits, visiblePersonnel: personnel, visibleSalesRecords: salesRecords, visibleCostRecords: costRecords, visibleIncomeRecords: incomeRecords, visibleRevenueSettlements: revenueSettlements, visibleCostSettlements: costSettlements, visibleUnitProductSettlements, canEditCost, isReadOnly } = usePermissions();
+  const costRecordsForManual = useMemo(
+    () => excludeSalaryEstimateCostRecords(costRecords),
+    [costRecords],
+  );
+  const [writingSalaryUnitId, setWritingSalaryUnitId] = useState<string | null>(null);
   const teamMgmtContext = useMemo(() => ({
     rules: teamMgmtCommissionRules,
     targets: performanceTargets,
@@ -256,16 +268,37 @@ unitIds,
       (sum, uid) =>
         sum + getEffectiveManualCost(
           costSettlements,
-          costRecords,
+          costRecordsForManual,
           uid,
           selectedMonth,
           findUnitForCost(salesUnits, uid),
         ),
       0,
     );
-    const salaryPayCost = salaryData.grandSalary;
-    const socialHousingFundCost = salaryData.grandSocialHousingFund;
-    const salaryCost = salaryData.grandTotal;
+    // 有写入成本的单位用成本金额，其余用实时测算
+    let salaryPayCost = 0;
+    let socialHousingFundCost = 0;
+    for (const uid of unitIds) {
+      const unitLive = getTotalSalaryCost(
+        [uid],
+        personnel,
+        salesRecords,
+        products,
+        selectedMonth,
+        monthlyAdjustments,
+        productPersonCommissions,
+        teamMgmtContext,
+      );
+      const resolved = resolveSalaryCostAmounts(
+        costRecords,
+        uid,
+        selectedMonth,
+        unitLive,
+      );
+      salaryPayCost += resolved.salaryPay;
+      socialHousingFundCost += resolved.socialHousing;
+    }
+    const salaryCost = salaryPayCost + socialHousingFundCost;
     const totalCost = manualCost + salaryCost;
     // 净利润 =（结算收入 + 其他收入）- 总成本（总成本已含人员提成）
     const totalProfit = totalRevenue - totalCost;
@@ -297,6 +330,8 @@ unitIds,
     visibleUnitProductSettlements,
     productPersonCommissions,
     teamMgmtContext,
+    costRecords,
+    costRecordsForManual,
     monthlyIncomeRecords,
     revenueSettlements,
     costSettlements,
@@ -417,19 +452,27 @@ unitIds,
       );
       const manualCost = getEffectiveManualCost(
         costSettlements,
-        costRecords,
+        costRecordsForManual,
         unit.id,
         selectedMonth,
         unit,
       );
       const costLines = buildCostConfirmLines(
-        costRecords,
+        costRecordsForManual,
         unit.id,
         selectedMonth,
         settlement?.actualAmount,
         unit,
       );
-      const salaryCost = unitSalary.grandTotal;
+      const resolvedSalary = resolveSalaryCostAmounts(
+        costRecords,
+        unit.id,
+        selectedMonth,
+        unitSalary,
+      );
+      const salaryBase = resolvedSalary.salaryPay;
+      const socialHousing = resolvedSalary.socialHousing;
+      const salaryCost = salaryBase + socialHousing;
       const cost = manualCost + salaryCost;
       const revenue = settlementIncome + otherIncome
       const profit = revenue - cost;
@@ -447,8 +490,11 @@ unitIds,
         margin,
         manualCost,
         salaryCost,
-        salaryBase: unitSalary.grandSalary,
-        socialHousing: unitSalary.grandSocialHousingFund,
+        salaryBase,
+        socialHousing,
+        salaryFromEstimateRecord: resolvedSalary.fromEstimateRecord,
+        liveSalaryBase: unitSalary.grandSalary,
+        liveSocialHousing: unitSalary.grandSocialHousingFund,
         costLines,
         unitIncomeRecords,
         salesCount: unitSales.length,
@@ -458,41 +504,50 @@ unitIds,
     salesUnits, filterUnitIds, isAllFilterUnits, monthlySales, monthlyCosts, monthlyIncomeRecords, personnel, salesRecords,
     products, selectedMonth, monthlyAdjustments, visibleUnitProductSettlements,
     productPersonCommissions, teamMgmtContext, revenueSettlements, costSettlements, costRecords,
+    costRecordsForManual,
   ]);
 
   // 成本结构（按月度）
   const costStructure = useMemo(() => {
     const catMap = new Map<string, number>();
-    filteredCosts.forEach((c) => {
+    excludeSalaryEstimateCostRecords(filteredCosts).forEach((c) => {
       (c.items || []).forEach((item) => {
         catMap.set(item.category, (catMap.get(item.category) || 0) + item.amount);
       });
     });
-    // 自动人力成本拆成两项，不与手工录入混为一谈
-    const salaryData = getTotalSalaryCost(
-      resolvedFilterUnitIds,
-      personnel,
-      salesRecords,
-      products,
-      selectedMonth,
-      monthlyAdjustments,
-      productPersonCommissions,
-      teamMgmtContext,
-    );
-    if (salaryData.grandSalary > 0) {
-      catMap.set("薪酬成本", salaryData.grandSalary);
+    let salaryPay = 0;
+    let socialHousing = 0;
+    let commission = 0;
+    for (const uid of resolvedFilterUnitIds) {
+      const live = getTotalSalaryCost(
+        [uid],
+        personnel,
+        salesRecords,
+        products,
+        selectedMonth,
+        monthlyAdjustments,
+        productPersonCommissions,
+        teamMgmtContext,
+      );
+      const resolved = resolveSalaryCostAmounts(
+        costRecords,
+        uid,
+        selectedMonth,
+        live,
+      );
+      salaryPay += resolved.salaryPay;
+      socialHousing += resolved.socialHousing;
+      commission += live.grandSalesCommission;
     }
-    if (salaryData.grandSocialHousingFund > 0) {
-      catMap.set("社保公积金成本", salaryData.grandSocialHousingFund);
-    }
-    // 销售提成（管理+个人）单独展示便于核对（已含在薪酬成本中）
-    if (salaryData.grandSalesCommission > 0) {
-      catMap.set("销售提成（单位×人员）", salaryData.grandSalesCommission);
+    if (salaryPay > 0) catMap.set("薪酬成本", salaryPay);
+    if (socialHousing > 0) catMap.set("社保公积金成本", socialHousing);
+    if (commission > 0) {
+      catMap.set("销售提成（单位×人员）", commission);
     }
     return Array.from(catMap.entries())
       .map(([name, value]) => ({ name, value }))
       .sort((a, b) => b.value - a.value);
-  }, [filteredCosts, resolvedFilterUnitIds, personnel, salesRecords, products, selectedMonth, monthlyAdjustments, productPersonCommissions, teamMgmtContext]);
+  }, [filteredCosts, resolvedFilterUnitIds, personnel, salesRecords, products, selectedMonth, monthlyAdjustments, productPersonCommissions, teamMgmtContext, costRecords]);
 
   // 人员业绩排行（含订单分业绩）
   const personnelRanking = useMemo(() => {
@@ -853,7 +908,7 @@ unitIds,
       : salesUnits.filter((u) => filterUnitIds.includes(u.id));
     return unitsToShow.map((unit) => {
       const estimatedAmount = getEstimatedManualCost(
-        costRecords,
+        costRecordsForManual,
         unit.id,
         selectedMonth,
         unit,
@@ -864,14 +919,14 @@ unitIds,
       const isAdjusted = settlement?.isAdjusted || false;
       const actualAmount = getEffectiveManualCost(
         costSettlements,
-        costRecords,
+        costRecordsForManual,
         unit.id,
         selectedMonth,
         unit,
       );
       const diff = actualAmount - estimatedAmount;
       const lines = buildCostConfirmLines(
-        costRecords,
+        costRecordsForManual,
         unit.id,
         selectedMonth,
         settlement?.actualAmount,
@@ -892,6 +947,7 @@ unitIds,
     filterUnitIds,
     isAllFilterUnits,
     selectedMonth,
+    costRecordsForManual,
     costSettlements,
     costRecords,
   ]);
@@ -910,6 +966,60 @@ unitIds,
     existing?: CostSettlement,
   ) {
     setCostConfirmDialog({ unitId, unitName, estimated, existing });
+  }
+
+  async function handleWriteSalaryEstimate(unit: {
+    id: string;
+    name: string;
+    liveSalaryBase: number;
+    liveSocialHousing: number;
+    commission: number;
+    salaryFromEstimateRecord: boolean;
+  }) {
+    if (!canEditCost || isReadOnly) {
+      alert("无成本编辑权限");
+      return;
+    }
+    const tip = unit.salaryFromEstimateRecord
+      ? `将用当前档案实时测算覆盖「${unit.name}」${selectedMonth} 已写入的测算薪酬成本？\n薪酬 ${formatCurrency(unit.liveSalaryBase)} + 社保公积金 ${formatCurrency(unit.liveSocialHousing)}`
+      : `将「${unit.name}」${selectedMonth} 测算薪酬写入系统成本？\n薪酬 ${formatCurrency(unit.liveSalaryBase)} + 社保公积金 ${formatCurrency(unit.liveSocialHousing)}\n写入后盈亏以该成本为准，不再叠加实时测算（避免重复）。`;
+    if (!confirm(tip)) return;
+    setWritingSalaryUnitId(unit.id);
+    try {
+      const payload = buildSalaryEstimateCostPayload(
+        unit.id,
+        selectedMonth,
+        {
+          salaryPay: unit.liveSalaryBase,
+          socialHousing: unit.liveSocialHousing,
+          commission: unit.commission,
+        },
+        user?.name || user?.username || "",
+      );
+      const existing = findSalaryEstimateCostRecord(
+        costRecords,
+        unit.id,
+        selectedMonth,
+      );
+      const reason = existing
+        ? `覆盖写入 ${selectedMonth} 测算薪酬成本`
+        : `首次写入 ${selectedMonth} 测算薪酬成本`;
+      if (existing) {
+        await updateCostRecord(existing.id, payload, reason, {
+          name: user?.name || user?.username || "",
+          id: user?.id || "",
+        });
+      } else {
+        await addCostRecord(payload, reason, {
+          name: user?.name || user?.username || "",
+          id: user?.id || "",
+        });
+      }
+    } catch (e: any) {
+      alert("写入失败: " + (e?.message || "未知错误"));
+    } finally {
+      setWritingSalaryUnitId(null);
+    }
   }
 
   async function handleCostConfirmSubmit(payload: {
@@ -1046,7 +1156,7 @@ unitIds,
           (sum, uid) =>
             sum + getEffectiveManualCost(
               costSettlements,
-              costRecords,
+              excludeSalaryEstimateCostRecords(costRecords),
               uid,
               month,
               findUnitForCost(salesUnits, uid),
@@ -1054,20 +1164,28 @@ unitIds,
           0,
         );
 
-        const salaryData = getTotalSalaryCost(
-          resolvedUnitIds,
-          personnel,
-          salesRecords,
-          products,
-          month,
-          monthlyAdjustments,
-          productPersonCommissions,
-          teamMgmtContext,
-        );
-        salaryPayCost += salaryData.grandSalary;
-        socialHousingFundCost += salaryData.grandSocialHousingFund;
-        salaryCost += salaryData.grandTotal;
-        totalCommission += salaryData.grandSalesCommission;
+        for (const uid of resolvedUnitIds) {
+          const unitLive = getTotalSalaryCost(
+            [uid],
+            personnel,
+            salesRecords,
+            products,
+            month,
+            monthlyAdjustments,
+            productPersonCommissions,
+            teamMgmtContext,
+          );
+          const resolved = resolveSalaryCostAmounts(
+            costRecords,
+            uid,
+            month,
+            unitLive,
+          );
+          salaryPayCost += resolved.salaryPay;
+          socialHousingFundCost += resolved.socialHousing;
+          salaryCost += resolved.salaryPay + resolved.socialHousing;
+          totalCommission += unitLive.grandSalesCommission;
+        }
       }
 
       return {
@@ -1468,6 +1586,11 @@ unitIds,
                                   <div className="flex justify-between gap-4">
                                     <span className="text-muted-foreground">
                                       薪酬成本（含提成等，不含社保公积金）
+                                      {unit.salaryFromEstimateRecord ? (
+                                        <span className="ml-1 text-xs text-emerald-700">已写入成本</span>
+                                      ) : (
+                                        <span className="ml-1 text-xs">实时测算</span>
+                                      )}
                                     </span>
                                     <span className="tabular-nums text-orange-600">
                                       {formatCurrency(unit.salaryBase)}
@@ -1499,6 +1622,28 @@ unitIds,
                                       {formatCurrency(unit.profit)}
                                     </span>
                                   </div>
+                                  {canEditCost && !isReadOnly && (
+                                    <div className="border-t pt-2">
+                                      <Button
+                                        type="button"
+                                        size="sm"
+                                        variant={unit.salaryFromEstimateRecord ? "outline" : "default"}
+                                        className="w-full"
+                                        disabled={writingSalaryUnitId === unit.id}
+                                        onClick={() => handleWriteSalaryEstimate(unit)}
+                                      >
+                                        <Upload className="mr-1.5 h-3.5 w-3.5" />
+                                        {writingSalaryUnitId === unit.id
+                                          ? "写入中…"
+                                          : unit.salaryFromEstimateRecord
+                                            ? "用最新测算覆盖成本"
+                                            : "将测算薪酬写入成本"}
+                                      </Button>
+                                      <p className="mt-1 text-[11px] text-muted-foreground">
+                                        写入后可在「成本与收入录入」看到「测算薪酬成本 / 测算社保公积金」；盈亏只扣这一次，不与实时测算重复。
+                                      </p>
+                                    </div>
+                                  )}
                                 </div>
                                 {unit.costLines.length > 0 ? (
                                   <div className="mt-2 space-y-1 border-t pt-2">
@@ -1842,7 +1987,7 @@ unitIds,
             成本明细与确认
           </CardTitle>
           <CardDescription>
-            手工录入为预估成本；确认实际发生金额后，盈亏、趋势、测算均以确认为准（薪酬与社保公积金仍按人员档案自动计算）
+            手工录入为预估成本；确认实际发生金额后，盈亏以确认为准。薪酬默认按档案实时测算；可在单位明细点「将测算薪酬写入成本」，写入后改用成本金额且不重复扣减。
           </CardDescription>
         </CardHeader>
         <CardContent className="p-0">

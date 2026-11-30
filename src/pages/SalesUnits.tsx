@@ -7,6 +7,10 @@ import { PageHeader } from "@/components/PageHeader";
 import { formatCurrency, getYearMonth } from "@/lib/format";
 import { getTotalSalaryCost, filterByMonth, isPersonnelOnDutyInMonth } from "@/lib/salary";
 import { getEffectiveConfirmAmount, getEffectiveManualCost } from "@/lib/confirmAmount";
+import {
+  excludeSalaryEstimateCostRecords,
+  resolveSalaryCostAmounts,
+} from "@/lib/salaryEstimateCost";
 import { calcSaleSettlementIncome } from "@/lib/settlement";
 import type { SalesUnit, SalesUnitStatus, SalesUnitTheater } from "@/types";
 import {
@@ -353,6 +357,7 @@ export default function SalesUnits() {
     const salaryByUnit = new Map(
       salaryAll.units.map((u) => [u.unitId, u] as const),
     )
+    const costRecordsForManual = excludeSalaryEstimateCostRecords(costRecords)
 
     for (const u of salesUnits) {
       const estimatedSettlement = monthSettlementByUnit.get(u.id) || 0
@@ -365,16 +370,21 @@ export default function SalesUnits() {
       const otherIncome = otherIncomeByUnit.get(u.id) || 0
       const manualCost = getEffectiveManualCost(
         costSettlements,
-        costRecords,
+        costRecordsForManual,
         u.id,
         selectedMonth,
         u,
       )
       const salaryUnit = salaryByUnit.get(u.id)
-      const salaryPayCost = salaryUnit?.totalSalary || 0
-      const socialHousingFundCost =
-        (salaryUnit?.totalSocialInsurance || 0) + (salaryUnit?.totalHousingFund || 0)
-      const salaryCost = salaryUnit?.totalCost || 0
+      const resolved = resolveSalaryCostAmounts(costRecords, u.id, selectedMonth, {
+        grandSalary: salaryUnit?.totalSalary || 0,
+        grandSocialHousingFund:
+          (salaryUnit?.totalSocialInsurance || 0)
+          + (salaryUnit?.totalHousingFund || 0),
+      })
+      const salaryPayCost = resolved.salaryPay
+      const socialHousingFundCost = resolved.socialHousing
+      const salaryCost = salaryPayCost + socialHousingFundCost
       map[u.id] = {
         personnelCount: onDutyCountByUnit.get(u.id) || 0,
         settlementIncome,
