@@ -31,6 +31,7 @@ import {
   ArrowUp,
   ArrowUpDown,
   CalendarDays,
+  Layers,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -38,6 +39,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Select,
   SelectContent,
@@ -72,6 +74,8 @@ import {
 } from "@/components/ui/alert-dialog";
 
 const NONE_PERSON = "__none__";
+/** 批量设置：保持原值不改 */
+const KEEP_VALUE = "__keep__";
 
 /** 从人员名单点选姓名（仅展示用，不开通账号） */
 function PersonnelNameSelect({
@@ -154,6 +158,14 @@ export default function SalesUnits() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingUnit, setEditingUnit] = useState<SalesUnit | null>(null);
   const [deleteId, setDeleteId] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [batchOpen, setBatchOpen] = useState(false);
+  const [batchSaving, setBatchSaving] = useState(false);
+  const [batchForm, setBatchForm] = useState({
+    theater: KEEP_VALUE as string,
+    militaryCadreName: KEEP_VALUE as string,
+    orgDeptName: KEEP_VALUE as string,
+  });
 
   const [form, setForm] = useState({
     name: "",
@@ -191,6 +203,21 @@ export default function SalesUnits() {
     }
     return names;
   }, [personnel, editingUnit?.id]);
+
+  /** 批量设置用：全部可见在职人员姓名 */
+  const allPersonnelNameOptions = useMemo(() => {
+    const names: string[] = [];
+    const seen = new Set<string>();
+    for (const p of personnel) {
+      const st = String(p.status || "").toLowerCase();
+      if (st === "resigned" || st === "离职") continue;
+      const n = (p.name || "").trim();
+      if (!n || seen.has(n)) continue;
+      seen.add(n);
+      names.push(n);
+    }
+    return names.sort((a, b) => a.localeCompare(b, "zh-CN"));
+  }, [personnel]);
 
   // 按角色筛选用户
   const getUserName = (id?: string) => (id ? users.find((u) => u.id === id)?.name || users.find((u) => u.id === id)?.username || "-" : "-");
@@ -500,9 +527,86 @@ export default function SalesUnits() {
       try {
         await deleteSalesUnit(deleteId);
         setDeleteId(null);
+        setSelectedIds((prev) => prev.filter((id) => id !== deleteId));
       } catch (error: any) {
         alert("删除失败: " + (error.message || "未知错误"));
       }
+    }
+  };
+
+  const selectedOnPage = useMemo(
+    () => selectedIds.filter((id) => displayedUnits.some((u) => u.id === id)),
+    [selectedIds, displayedUnits],
+  );
+  const allPageSelected =
+    displayedUnits.length > 0 && selectedOnPage.length === displayedUnits.length;
+
+  function toggleSelectAllOnPage(checked: boolean) {
+    if (checked) {
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        for (const u of displayedUnits) next.add(u.id);
+        return Array.from(next);
+      });
+      return;
+    }
+    const pageIds = new Set(displayedUnits.map((u) => u.id));
+    setSelectedIds((prev) => prev.filter((id) => !pageIds.has(id)));
+  }
+
+  function toggleSelectOne(id: string, checked: boolean) {
+    setSelectedIds((prev) => {
+      if (checked) return prev.includes(id) ? prev : [...prev, id];
+      return prev.filter((x) => x !== id);
+    });
+  }
+
+  function openBatchSet() {
+    if (selectedIds.length === 0) return;
+    setBatchForm({
+      theater: KEEP_VALUE,
+      militaryCadreName: KEEP_VALUE,
+      orgDeptName: KEEP_VALUE,
+    });
+    setBatchOpen(true);
+  }
+
+  const handleBatchSubmit = async () => {
+    const patch: Partial<SalesUnit> = {};
+    if (batchForm.theater !== KEEP_VALUE) {
+      patch.theater = normalizeSalesUnitTheater(batchForm.theater);
+    }
+    if (batchForm.militaryCadreName !== KEEP_VALUE) {
+      const name =
+        batchForm.militaryCadreName === NONE_PERSON
+          ? ""
+          : batchForm.militaryCadreName.trim();
+      patch.militaryCadreName = name;
+      patch.militaryCadreId = resolveUserIdByName(name, "military_cadre");
+    }
+    if (batchForm.orgDeptName !== KEEP_VALUE) {
+      const name =
+        batchForm.orgDeptName === NONE_PERSON
+          ? ""
+          : batchForm.orgDeptName.trim();
+      patch.orgDeptName = name;
+      patch.orgDeptId = resolveUserIdByName(name, "org_department");
+    }
+    if (Object.keys(patch).length === 0) {
+      alert("请至少选择一项要修改的内容");
+      return;
+    }
+    setBatchSaving(true);
+    try {
+      for (const id of selectedIds) {
+        await updateSalesUnit(id, patch);
+      }
+      setBatchOpen(false);
+      setSelectedIds([]);
+    } catch (error: any) {
+      alert("批量设置失败: " + (error.message || "未知错误"));
+    } finally {
+      setBatchSaving(false);
     }
   };
 
@@ -579,9 +683,25 @@ export default function SalesUnits() {
           </Select>
         </div>
         <Badge variant="secondary">共 {filteredUnits.length} 个单位</Badge>
+        {canEditUnit && selectedIds.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant="outline">已选 {selectedIds.length} 个</Badge>
+            <Button size="sm" onClick={openBatchSet}>
+              <Layers className="mr-1.5 h-4 w-4" />
+              批量设置战区/干部
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => setSelectedIds([])}
+            >
+              取消选择
+            </Button>
+          </div>
+        )}
       </div>
       <p className="mb-4 text-xs text-muted-foreground">
-        人员数仅统计当前在职。利润与「盈亏分析」同口径。已停用单位默认不出现在销售/成本等录入的单位选择中；本页可切换「全部状态」查看。
+        勾选单位后可一键批量设置战区、军工干部、组织部。人员数仅统计当前在职；利润与「盈亏分析」同口径。
       </p>
 
       {/* Table */}
@@ -591,6 +711,15 @@ export default function SalesUnits() {
             <Table>
               <TableHeader>
                 <TableRow>
+                  {canEditUnit && (
+                    <TableHead className="w-10">
+                      <Checkbox
+                        checked={allPageSelected}
+                        onCheckedChange={(v) => toggleSelectAllOnPage(v === true)}
+                        aria-label="全选当前列表"
+                      />
+                    </TableHead>
+                  )}
                   <TableHead>单位名称</TableHead>
                   <TableHead>战区</TableHead>
                   <TableHead>状态</TableHead>
@@ -626,8 +755,18 @@ export default function SalesUnits() {
               <TableBody>
                 {displayedUnits.map((unit) => {
                   const stats = getUnitStats(unit.id);
+                  const checked = selectedIds.includes(unit.id);
                   return (
-                    <TableRow key={unit.id}>
+                    <TableRow key={unit.id} data-state={checked ? "selected" : undefined}>
+                      {canEditUnit && (
+                        <TableCell>
+                          <Checkbox
+                            checked={checked}
+                            onCheckedChange={(v) => toggleSelectOne(unit.id, v === true)}
+                            aria-label={`选择 ${unit.name}`}
+                          />
+                        </TableCell>
+                      )}
                       <TableCell>
                         <div className="flex items-center gap-2">
                           <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary/10">
@@ -720,7 +859,10 @@ export default function SalesUnits() {
                 })}
                 {displayedUnits.length === 0 && (
                   <TableRow>
-                    <TableCell colSpan={8} className="text-center py-12 text-muted-foreground">
+                    <TableCell
+                      colSpan={canEditUnit ? 10 : 9}
+                      className="text-center py-12 text-muted-foreground"
+                    >
                       暂无数据
                     </TableCell>
                   </TableRow>
@@ -730,6 +872,95 @@ export default function SalesUnits() {
           </div>
         </CardContent>
       </Card>
+
+      {/* 批量设置：战区 / 军工干部 / 组织部 */}
+      <Dialog open={batchOpen} onOpenChange={setBatchOpen}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>批量设置（已选 {selectedIds.length} 个单位）</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4 py-2">
+            <p className="text-xs text-muted-foreground">
+              未改动的项保持原值。军工干部、组织部仅展示姓名，不开通账号。
+            </p>
+            <div className="space-y-2">
+              <Label>战区</Label>
+              <Select
+                value={batchForm.theater}
+                onValueChange={(v) => setBatchForm({ ...batchForm, theater: v })}
+              >
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={KEEP_VALUE}>不修改</SelectItem>
+                  {SALES_UNIT_THEATER_OPTIONS.map((o) => (
+                    <SelectItem key={o.value} value={o.value}>
+                      {o.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-2">
+              <Label>军工干部</Label>
+              <Select
+                value={batchForm.militaryCadreName}
+                onValueChange={(v) =>
+                  setBatchForm({ ...batchForm, militaryCadreName: v })
+                }
+              >
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={KEEP_VALUE}>不修改</SelectItem>
+                  <SelectItem value={NONE_PERSON}>清空</SelectItem>
+                  {allPersonnelNameOptions.map((name) => (
+                    <SelectItem key={name} value={name}>
+                      {name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-2">
+              <Label>组织部</Label>
+              <Select
+                value={batchForm.orgDeptName}
+                onValueChange={(v) =>
+                  setBatchForm({ ...batchForm, orgDeptName: v })
+                }
+              >
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={KEEP_VALUE}>不修改</SelectItem>
+                  <SelectItem value={NONE_PERSON}>清空</SelectItem>
+                  {allPersonnelNameOptions.map((name) => (
+                    <SelectItem key={name} value={name}>
+                      {name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button
+              variant="outline"
+              onClick={() => setBatchOpen(false)}
+              disabled={batchSaving}
+            >
+              取消
+            </Button>
+            <Button onClick={handleBatchSubmit} disabled={batchSaving}>
+              {batchSaving ? "保存中…" : "应用到所选单位"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* Add/Edit Dialog */}
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
