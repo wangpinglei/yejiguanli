@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 
-import { Calculator, CheckSquare, FileSpreadsheet, Pencil, Save } from 'lucide-react'
+import { Calculator, CheckSquare, FileSpreadsheet, Pencil, Save, Upload } from 'lucide-react'
 
 import { PageHeader } from '@/components/PageHeader'
 import ViewerWatermark from '@/components/ViewerWatermark'
@@ -26,8 +26,14 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import { useAuth } from '@/context/AuthContext'
 import { useData } from '@/context/DataContext'
 import { usePermissions } from '@/hooks/usePermissions'
+import {
+  buildSalaryEstimateCostPayload,
+  findSalaryEstimateCostRecord,
+  sumPayrollCostForUnit,
+} from '@/lib/salaryEstimateCost'
 import {
   commissionOrderAdjApi,
   payrollEntriesApi,
@@ -223,16 +229,24 @@ export default function Payroll() {
     performanceTargets,
     unitProductSettlements,
     updatePersonnel,
+    addCostRecord,
+    updateCostRecord,
+    costRecords,
   } = useData()
+  const { user } = useAuth()
   const {
     visibleSalesUnits: salesUnits,
     visiblePersonnel: personnel,
     visibleSalesRecords: salesRecords,
     canEdit,
     canEditPersonnel,
+    canEditCost,
   } = usePermissions()
   /** 档案调整：有人员编辑或工资核算编辑权才可真正改写 */
   const canAdjustPayrollArchive = canEditPersonnel || canEdit('payroll')
+  const canWriteSalaryCost =
+    canEdit('payroll') || canEditCost || canEdit('profit_analysis')
+  const [writingSalaryCost, setWritingSalaryCost] = useState(false)
 
   function ensureCanAdjustPayrollArchive(actionLabel: string): boolean {
     if (canAdjustPayrollArchive) return true
@@ -777,6 +791,81 @@ export default function Payroll() {
     )
   }, [rows])
 
+  async function handleWritePayrollToCost(scope: 'current' | 'all') {
+    if (!canWriteSalaryCost) {
+      alert('无写入权限。请开通「工资核算 / 成本录入 / 盈亏分析」编辑权限。')
+      return
+    }
+    const targetUnitIds =
+      scope === 'current' && filterUnitId
+        ? [filterUnitId]
+        : scopedUnits.map((u) => u.id)
+    if (targetUnitIds.length === 0 || scopedPayrollRows.length === 0) {
+      alert('请先选择单位并完成工资核算')
+      return
+    }
+    const lines = targetUnitIds.map((uid) => {
+      const amounts = sumPayrollCostForUnit(scopedPayrollRows, {
+        unitId: uid,
+        yearMonth,
+        getEmployerSocialHousing: (personnelId) => {
+          const person = personnel.find((p) => p.id === personnelId)
+          if (!person) return 0
+          const ins = getArchiveInsurance(person, yearMonth)
+          return (ins.socialEmployer || 0) + (ins.housingEmployer || 0)
+        },
+      })
+      const name = salesUnits.find((u) => u.id === uid)?.name || uid
+      return { uid, name, amounts }
+    })
+    const preview = lines
+      .map(
+        (l) =>
+          `${l.name}：应发 ${formatCurrency(l.amounts.salaryPay)} + 企业社保公积金 ${formatCurrency(l.amounts.socialHousing)}`,
+      )
+      .join('\n')
+    const ok = window.confirm(
+      `将 ${monthLabelForYm(yearMonth)} 工资核算结果写入盈亏成本（覆盖同月测算薪酬）？\n\n${preview}\n\n写入后盈亏以该成本为准，不再叠加档案实时测算。`,
+    )
+    if (!ok) return
+    setWritingSalaryCost(true)
+    try {
+      const operator = {
+        name: user?.name || user?.username || '',
+        id: user?.id || '',
+      }
+      for (const line of lines) {
+        const payload = buildSalaryEstimateCostPayload(
+          line.uid,
+          yearMonth,
+          line.amounts,
+          {
+            operatorName: operator.name,
+            source: 'payroll',
+          },
+        )
+        const existing = findSalaryEstimateCostRecord(
+          costRecords,
+          line.uid,
+          yearMonth,
+        )
+        const reason = existing
+          ? `工资核算覆盖 ${yearMonth} 测算薪酬成本`
+          : `工资核算写入 ${yearMonth} 测算薪酬成本`
+        if (existing) {
+          await updateCostRecord(existing.id, payload, reason, operator)
+        } else {
+          await addCostRecord(payload, reason, operator)
+        }
+      }
+      alert(`已写入 ${lines.length} 个单位的薪酬成本，可到盈亏分析查看。`)
+    } catch (e: any) {
+      alert('写入失败: ' + (e?.message || '未知错误'))
+    } finally {
+      setWritingSalaryCost(false)
+    }
+  }
+
   async function handleExportExcel() {
     if (scopedPayrollRows.length === 0) {
       alert('请先在「纳入工资核算单位」中选择单位并确认月份')
@@ -1056,6 +1145,34 @@ export default function Payroll() {
               <FileSpreadsheet className="mr-1.5 h-3.5 w-3.5" />
               导出 Excel（含核算明细）
             </Button>
+            {canWriteSalaryCost && (
+              <>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  disabled={
+                    writingSalaryCost
+                    || rows.length === 0
+                    || !filterUnitId
+                  }
+                  onClick={() => void handleWritePayrollToCost('current')}
+                  title="把当前单位本月应发+企业社保公积金写入盈亏成本"
+                >
+                  <Upload className="mr-1.5 h-3.5 w-3.5" />
+                  {writingSalaryCost ? '写入中…' : '本单位写入盈亏成本'}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={writingSalaryCost || scopedPayrollRows.length === 0}
+                  onClick={() => void handleWritePayrollToCost('all')}
+                  title="把纳入核算的全部单位本月应发写入盈亏成本"
+                >
+                  <Upload className="mr-1.5 h-3.5 w-3.5" />
+                  全部单位写入盈亏成本
+                </Button>
+              </>
+            )}
             {entryMode === 'insurance' && (
               <Button
                 type="button"
@@ -2078,6 +2195,11 @@ export default function Payroll() {
               <span className="text-sky-700">
                 实发合计 <strong>{money(totals.netPay)}</strong>
               </span>
+              {canWriteSalaryCost && (
+                <span className="w-full text-xs text-muted-foreground">
+                  「写入盈亏成本」= 应发合计 + 企业社保公积金（档案），覆盖同月测算薪酬；盈亏只扣这一次。
+                </span>
+              )}
             </div>
           )}
                   </>

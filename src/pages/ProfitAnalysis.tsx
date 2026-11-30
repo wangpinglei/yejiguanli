@@ -493,6 +493,7 @@ unitIds,
         salaryBase,
         socialHousing,
         salaryFromEstimateRecord: resolvedSalary.fromEstimateRecord,
+        salaryCostSource: resolvedSalary.source || null,
         liveSalaryBase: unitSalary.grandSalary,
         liveSocialHousing: unitSalary.grandSocialHousingFund,
         costLines,
@@ -1587,7 +1588,11 @@ unitIds,
                                     <span className="text-muted-foreground">
                                       薪酬成本（含提成等，不含社保公积金）
                                       {unit.salaryFromEstimateRecord ? (
-                                        <span className="ml-1 text-xs text-emerald-700">已写入成本</span>
+                                        <span className="ml-1 text-xs text-emerald-700">
+                                          {unit.salaryCostSource === "payroll"
+                                            ? "已写入·工资核算"
+                                            : "已写入·盈亏测算"}
+                                        </span>
                                       ) : (
                                         <span className="ml-1 text-xs">实时测算</span>
                                       )}
