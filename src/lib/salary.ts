@@ -1343,11 +1343,15 @@ export function getTotalSalaryCost(
   grandLeaveDeduction: number;
   grandOtherAdjustment: number;
 } {
+  // 批量时先按月裁剪销售记录，避免每个单位重复扫全量
+  const scopedSales = yearMonth
+    ? filterByMonth(salesRecords, yearMonth)
+    : salesRecords;
   const units = unitIds.map((id) =>
     getUnitSalaryCost(
       id,
       personnel,
-      salesRecords,
+      scopedSales,
       products,
       yearMonth,
       monthlyAdjustments,

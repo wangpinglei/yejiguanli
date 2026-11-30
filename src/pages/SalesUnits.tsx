@@ -268,39 +268,74 @@ export default function SalesUnits() {
     > = {}
     const monthNum = parseInt(selectedMonth.slice(5, 7), 10)
 
-    for (const u of salesUnits) {
-      const unitPersonnel = personnel.filter(
-        (p) => p.salesUnitId === u.id && isPersonnelOnDutyInMonth(p),
+    // 预索引，避免每个单位重复扫全量数据
+    const onDutyCountByUnit = new Map<string, number>()
+    for (const p of personnel) {
+      if (!isPersonnelOnDutyInMonth(p)) continue
+      onDutyCountByUnit.set(
+        p.salesUnitId,
+        (onDutyCountByUnit.get(p.salesUnitId) || 0) + 1,
       )
-      const estimatedSettlement = filterByMonth(salesRecords, selectedMonth)
-        .filter((s) => s.salesUnitId === u.id)
-        .reduce(
-          (sum, s) => sum + calcSaleSettlementIncome(s, visibleUnitProductSettlements, products),
-          0,
-        )
+    }
+
+    const monthSales = filterByMonth(salesRecords, selectedMonth)
+    const monthSettlementByUnit = new Map<string, number>()
+    for (const s of monthSales) {
+      const uid = s.salesUnitId
+      if (!uid) continue
+      monthSettlementByUnit.set(
+        uid,
+        (monthSettlementByUnit.get(uid) || 0)
+          + calcSaleSettlementIncome(s, visibleUnitProductSettlements, products),
+      )
+    }
+
+    const otherIncomeByUnit = new Map<string, number>()
+    for (const r of incomeRecords) {
+      const uid = r.salesUnitId
+      if (!uid) continue
+      let hit = false
+      if (r.isRecurring) {
+        const months = r.recurringMonths || [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+        if (!months.includes(monthNum)) continue
+        if (r.recurringStartDate && selectedMonth < r.recurringStartDate.slice(0, 7)) continue
+        if (r.recurringEndDate && selectedMonth > r.recurringEndDate.slice(0, 7)) continue
+        hit = true
+      } else {
+        hit = getYearMonth(r.date) === selectedMonth
+      }
+      if (!hit) continue
+      otherIncomeByUnit.set(
+        uid,
+        (otherIncomeByUnit.get(uid) || 0) + (r.totalAmount || 0),
+      )
+    }
+
+    // 工资成本只算一次（原先按单位循环调用，主线程会卡）
+    const allUnitIds = salesUnits.map((u) => u.id)
+    const salaryAll = getTotalSalaryCost(
+      allUnitIds,
+      personnel,
+      salesRecords,
+      products,
+      selectedMonth,
+      monthlyAdjustments,
+      productPersonCommissions,
+      teamMgmtContext,
+    )
+    const salaryByUnit = new Map(
+      salaryAll.units.map((u) => [u.unitId, u] as const),
+    )
+
+    for (const u of salesUnits) {
+      const estimatedSettlement = monthSettlementByUnit.get(u.id) || 0
       const settlementIncome = getEffectiveConfirmAmount(
         revenueSettlements,
         u.id,
         selectedMonth,
         estimatedSettlement,
       )
-      const otherIncome = incomeRecords
-        .filter((r) => {
-          if (r.salesUnitId !== u.id) return false
-          if (r.isRecurring) {
-            const months = r.recurringMonths || [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
-            if (!months.includes(monthNum)) return false
-            if (r.recurringStartDate && selectedMonth < r.recurringStartDate.slice(0, 7)) {
-              return false
-            }
-            if (r.recurringEndDate && selectedMonth > r.recurringEndDate.slice(0, 7)) {
-              return false
-            }
-            return true
-          }
-          return getYearMonth(r.date) === selectedMonth
-        })
-        .reduce((sum, r) => sum + (r.totalAmount || 0), 0)
+      const otherIncome = otherIncomeByUnit.get(u.id) || 0
       const manualCost = getEffectiveManualCost(
         costSettlements,
         costRecords,
@@ -308,21 +343,13 @@ export default function SalesUnits() {
         selectedMonth,
         u,
       )
-      const salaryData = getTotalSalaryCost(
-        [u.id],
-        personnel,
-        salesRecords,
-        products,
-        selectedMonth,
-        monthlyAdjustments,
-        productPersonCommissions,
-        teamMgmtContext,
-      )
-      const salaryPayCost = salaryData.grandSalary
-      const socialHousingFundCost = salaryData.grandSocialHousingFund
-      const salaryCost = salaryData.grandTotal
+      const salaryUnit = salaryByUnit.get(u.id)
+      const salaryPayCost = salaryUnit?.totalSalary || 0
+      const socialHousingFundCost =
+        (salaryUnit?.totalSocialInsurance || 0) + (salaryUnit?.totalHousingFund || 0)
+      const salaryCost = salaryUnit?.totalCost || 0
       map[u.id] = {
-        personnelCount: unitPersonnel.length,
+        personnelCount: onDutyCountByUnit.get(u.id) || 0,
         settlementIncome,
         otherIncome,
         manualCost,
