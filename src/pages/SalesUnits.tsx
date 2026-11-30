@@ -451,10 +451,10 @@ export default function SalesUnits() {
       orgDeptName,
       unitLeaderName,
       // 仅按已有登录账号软关联；无账号则为空，不自动开通
-      groupAdminId: resolveUserIdByName(groupAdminName, "group_admin") || null,
-      militaryCadreId: resolveUserIdByName(militaryCadreName, "military_cadre") || null,
-      orgDeptId: resolveUserIdByName(orgDeptName, "org_department") || null,
-      unitLeaderId: resolveUserIdByName(unitLeaderName, "unit_leader") || null,
+      groupAdminId: resolveUserIdByName(groupAdminName, "group_admin"),
+      militaryCadreId: resolveUserIdByName(militaryCadreName, "military_cadre"),
+      orgDeptId: resolveUserIdByName(orgDeptName, "org_department"),
+      unitLeaderId: resolveUserIdByName(unitLeaderName, "unit_leader"),
     };
     try {
       if (editingUnit) {
