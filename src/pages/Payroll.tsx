@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 
-import { Calculator, CheckSquare, FileSpreadsheet, Pencil, Save, Upload } from 'lucide-react'
+import { Calculator, CheckSquare, FileSpreadsheet, Pencil, Save } from 'lucide-react'
 
 import { PageHeader } from '@/components/PageHeader'
 import ViewerWatermark from '@/components/ViewerWatermark'
