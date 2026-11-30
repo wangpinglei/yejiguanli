@@ -30,7 +30,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { ChevronLeft, ChevronRight, Download, RefreshCw } from "lucide-react";
+import { ChevronLeft, ChevronRight, Download, RefreshCw, RotateCcw } from "lucide-react";
 
 const CODE_LABEL: Record<string, string> = {
   invalid_fields: "字段无法识别",
@@ -50,11 +50,20 @@ const PAGE_SIZE_OPTIONS = [20, 50, 100] as const;
 type Props = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** 重试入库成功后刷新销售列表等 */
+  onRetried?: () => void;
+  canRetry?: boolean;
 };
 
-export function SyncOrderFailuresDialog({ open, onOpenChange }: Props) {
+export function SyncOrderFailuresDialog({
+  open,
+  onOpenChange,
+  onRetried,
+  canRetry = false,
+}: Props) {
   const [loading, setLoading] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [retrying, setRetrying] = useState(false);
   const [items, setItems] = useState<SyncOrderFailure[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
@@ -120,6 +129,51 @@ export function SyncOrderFailuresDialog({ open, onOpenChange }: Props) {
     }
   };
 
+  const handleRetry = async () => {
+    if (!canRetry) {
+      alert("当前账号无销售记录编辑权，无法重试同步");
+      return;
+    }
+    if (
+      !window.confirm(
+        "将用失败记录里保存的原始订单数据再次写入销售记录。\n成功入库的会从失败列表清除；黑名单/无完整 payload 的仍会保留。\n是否继续？",
+      )
+    ) {
+      return;
+    }
+    setRetrying(true);
+    try {
+      const res = await syncOrdersApi.retryFailures();
+      let msg = res.message || "重试完成";
+      if (res.errors?.length) {
+        msg += `\n部分仍失败：${res.errors.slice(0, 3).join("；")}${
+          res.errors.length > 3 ? "…" : ""
+        }`;
+      }
+      alert(msg);
+      setPage(1);
+      setLoading(true);
+      try {
+        const listRes = await syncOrdersApi.listFailures({
+          limit: pageSize,
+          offset: 0,
+        });
+        setItems(listRes.items || []);
+        setTotal(listRes.total ?? 0);
+      } catch {
+        setItems([]);
+        setTotal(0);
+      } finally {
+        setLoading(false);
+      }
+      onRetried?.();
+    } catch (e: unknown) {
+      alert(e instanceof Error ? e.message : "一键重试失败");
+    } finally {
+      setRetrying(false);
+    }
+  };
+
   return (
   <>
     <Dialog open={open} onOpenChange={handleOpenChange}>
@@ -128,7 +182,7 @@ export function SyncOrderFailuresDialog({ open, onOpenChange }: Props) {
           <DialogTitle>生态圈推送失败记录</DialogTitle>
           <DialogDescription>
             同步被跳过或写入失败时在本系统留档（不含单位/人员名称对不上但仍入库的「软失败」）。
-            共 {total} 条。
+            共 {total} 条。可用「一键重新同步」按留档数据再次入库；销售人员不存在且单位能匹配时会自动建档。
           </DialogDescription>
         </DialogHeader>
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -155,6 +209,18 @@ export function SyncOrderFailuresDialog({ open, onOpenChange }: Props) {
             <span>条</span>
           </div>
           <div className="flex items-center gap-2">
+            {canRetry && (
+              <Button
+                type="button"
+                size="sm"
+                disabled={retrying || loading || total === 0}
+                onClick={() => void handleRetry()}
+                title="用失败记录中的原始订单再次写入销售记录"
+              >
+                <RotateCcw className={`mr-1.5 h-4 w-4 ${retrying ? "animate-spin" : ""}`} />
+                {retrying ? "同步中…" : "一键重新同步"}
+              </Button>
+            )}
             <Button
               type="button"
               variant="outline"
@@ -169,7 +235,7 @@ export function SyncOrderFailuresDialog({ open, onOpenChange }: Props) {
               type="button"
               variant="outline"
               size="sm"
-              disabled={loading}
+              disabled={loading || retrying}
               onClick={() => void load()}
             >
               <RefreshCw className={`mr-1.5 h-4 w-4 ${loading ? "animate-spin" : ""}`} />

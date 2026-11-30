@@ -512,7 +512,7 @@ function readSalesRecordsQuery() {
 export default function SalesRecords() {
   const {
     products, ensureProductByName, ensurePersonnelByName, addSalesRecord, updateSalesRecord, deleteSalesRecord,
-    refreshSyncedOrders, syncedLoading, productPersonCommissions: ppcList,
+    refreshSyncedOrders, refreshAll, syncedLoading, productPersonCommissions: ppcList,
   } = useData();
   const { user } = useAuth();
   const { visibleSalesUnits: salesUnits, visiblePersonnel: personnel, visibleSalesRecords: salesRecords, canEditSales, isReadOnly } = usePermissions();
@@ -3544,6 +3544,11 @@ export default function SalesRecords() {
         onOpenChange={(open) => {
           setSyncFailuresOpen(open);
           if (!open) refreshSyncFailureCount();
+        }}
+        canRetry={canEditSales && !isReadOnly}
+        onRetried={() => {
+          refreshSyncFailureCount();
+          void refreshAll();
         }}
       />
     </div>

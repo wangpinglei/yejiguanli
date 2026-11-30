@@ -8,6 +8,10 @@ import { authMiddleware } from '../auth'
 import {
   logSyncOrderFailure,
   listSyncOrderFailures,
+  listAllSyncOrderFailuresForRetry,
+  deleteSyncOrderFailuresByIds,
+  rawOrderFromFailureRow,
+  SYNC_FAILURE_RETRY_MAX,
   type SyncFailureSource,
 } from '../lib/syncOrderFailures'
 import {
@@ -160,19 +164,60 @@ function findPersonnelId(
   name: string,
   unitId: string,
 ): string {
-  if (!name) return ''
+  const n = String(name || '').trim()
+  if (!n) return ''
   if (unitId) {
     const inUnit = db
       .prepare(
         'SELECT id FROM personnel WHERE name = ? COLLATE NOCASE AND sales_unit_id = ? LIMIT 1',
       )
-      .get(name, unitId) as { id: string } | undefined
+      .get(n, unitId) as { id: string } | undefined
     if (inUnit?.id) return inUnit.id
   }
   const row = db
     .prepare('SELECT id FROM personnel WHERE name = ? COLLATE NOCASE LIMIT 1')
-    .get(name) as { id: string } | undefined
+    .get(n) as { id: string } | undefined
   return row?.id || ''
+}
+
+/**
+ * 同步时销售人员不存在则自动建档（需已匹配到销售单位，否则无法满足 personnel.sales_unit_id 非空）。
+ */
+function findOrCreatePersonnelId(
+  db: ReturnType<typeof getDb>,
+  name: string,
+  unitId: string,
+  hireDate?: string,
+): string {
+  const n = String(name || '').trim()
+  if (!n) return ''
+  const existing = findPersonnelId(db, n, unitId)
+  if (existing) return existing
+  if (!unitId) return ''
+
+  const id = generateId('per')
+  const startDate =
+    (hireDate && /^\d{4}-\d{2}-\d{2}/.test(hireDate) ? hireDate.slice(0, 10) : '')
+    || new Date().toISOString().slice(0, 10)
+  db.prepare(`
+    INSERT INTO personnel (
+      id, name, sales_unit_id, position, phone, email, salary,
+      social_insurance, housing_fund, hire_date, resign_date, status
+    ) VALUES (?, ?, ?, '', '', '', '{}', 0, 0, ?, NULL, 'active')
+  `).run(id, n, unitId, startDate)
+  db.prepare(`
+    INSERT INTO personnel_unit_assignments (
+      id, personnel_id, sales_unit_id, start_date, end_date, remark, created_at,
+      operator, operator_id
+    ) VALUES (?, ?, ?, ?, NULL, ?, datetime('now'), '', '')
+  `).run(
+    generateId('pua'),
+    id,
+    unitId,
+    startDate,
+    '生态圈同步自动建档',
+  )
+  return id
 }
 
 function findOrCreateProductId(
@@ -224,10 +269,10 @@ function upsertSyncedOrder(order: SyncOrderInput): {
   const splitJson = parsePerformanceSplitText(
     order.salesPersonName,
     (name) => findUnitId(db, name),
-    (name, uId) => findPersonnelId(db, name, uId),
+    (name, uId) => findOrCreatePersonnelId(db, name, uId || unitId, order.saleDate),
   )
   let collaboratorsJson = ''
-  let personnelId = findPersonnelId(db, order.salesPersonName, unitId)
+  let personnelId = ''
   let recordUnitId = unitId
   if (splitJson) {
     collaboratorsJson = splitJson
@@ -240,6 +285,20 @@ function upsertSyncedOrder(order: SyncOrderInput): {
       if (first?.salesUnitId) recordUnitId = first.salesUnitId
     } catch {
       // ignore
+    }
+  } else {
+    // 单人：姓名建档；「单位·姓名」只取姓名，避免把整段建成人员名
+    const rawPerson = String(order.salesPersonName || '').trim()
+    if (rawPerson.includes('·')) {
+      const maybeName = rawPerson.split('·').pop()?.trim() || ''
+      if (maybeName) {
+        personnelId = findOrCreatePersonnelId(db, maybeName, unitId, order.saleDate)
+      }
+      if (!personnelId) {
+        personnelId = findPersonnelId(db, rawPerson, unitId)
+      }
+    } else {
+      personnelId = findOrCreatePersonnelId(db, rawPerson, unitId, order.saleDate)
     }
   }
   const productId = findOrCreateProductId(db, order.productName, recordUnitId || unitId)
@@ -522,6 +581,87 @@ router.get(
     const offset = Number(req.query.offset)
     const { total, items } = listSyncOrderFailures({ limit, offset })
     res.json({ success: true, total, items })
+  },
+)
+
+/**
+ * @description 一键重试失败记录：用留档 payload/摘要再次 upsert，成功则删除失败行
+ * @link POST /api/sync-orders/failures/retry
+ */
+router.post(
+  '/sync-orders/failures/retry',
+  authMiddleware,
+  requireModuleEdit('sales_records'),
+  (req, res) => {
+    const rows = listAllSyncOrderFailuresForRetry(SYNC_FAILURE_RETRY_MAX)
+    let attempted = 0
+    let added = 0
+    let updated = 0
+    let stillFailed = 0
+    let cleared = 0
+    const successIds: string[] = []
+    const errors: string[] = []
+
+    for (const row of rows) {
+      // 已删黑名单：重试无意义，保留记录
+      if (row.failureCode === 'deleted_blocklist') {
+        stillFailed++
+        continue
+      }
+      const raw = rawOrderFromFailureRow(row)
+      if (!raw) {
+        stillFailed++
+        errors.push(`${row.id}: 无可用订单数据可重试`)
+        continue
+      }
+      attempted++
+      try {
+        const order = normalizeOrder(raw)
+        if (!order || (!order.productName && !order.customerName)) {
+          stillFailed++
+          errors.push(`${row.externalOrderId || row.id}: 字段仍无法识别`)
+          continue
+        }
+        const result = upsertSyncedOrder(order)
+        if (result.action === 'added') {
+          added++
+          successIds.push(row.id)
+        } else if (result.action === 'updated') {
+          updated++
+          successIds.push(row.id)
+        } else {
+          stillFailed++
+          if (result.skipReason) {
+            errors.push(
+              `${result.externalOrderId || row.externalOrderId || row.id}: ${result.skipReason}`,
+            )
+          }
+        }
+      } catch (err) {
+        stillFailed++
+        const reason = err instanceof Error ? err.message : String(err)
+        errors.push(`${row.externalOrderId || row.id}: ${reason}`)
+      }
+    }
+
+    if (successIds.length) {
+      cleared = deleteSyncOrderFailuresByIds(successIds)
+    }
+
+    const remaining = listSyncOrderFailures({ limit: 1, offset: 0 }).total
+    res.json({
+      success: true,
+      message: `重试完成：成功入库 ${added + updated} 笔（新增 ${added}，更新 ${updated}），仍失败 ${stillFailed} 笔，已清除失败记录 ${cleared} 条`,
+      attempted,
+      added,
+      updated,
+      stillFailed,
+      cleared,
+      remaining,
+      retryCap: SYNC_FAILURE_RETRY_MAX,
+      scanned: rows.length,
+      errors: errors.length ? errors.slice(0, 20) : undefined,
+    })
   },
 )
 

@@ -338,6 +338,20 @@ export type SyncOrdersRefreshResult = {
   errors?: string[];
 };
 
+export type SyncOrderFailuresRetryResult = {
+  success: boolean;
+  message: string;
+  attempted?: number;
+  added?: number;
+  updated?: number;
+  stillFailed?: number;
+  cleared?: number;
+  remaining?: number;
+  scanned?: number;
+  retryCap?: number;
+  errors?: string[];
+};
+
 export const syncOrdersApi = {
   listFailures: (params?: { limit?: number; offset?: number }) => {
     const query = new URLSearchParams();
@@ -351,6 +365,9 @@ export const syncOrdersApi = {
   /** 登录用户主动从生态圈拉取并写入（需销售记录编辑权；服务端读 SYNC_SOURCE_URL） */
   refreshFromSource: () =>
     api.post<SyncOrdersRefreshResult>("/sync-orders/refresh"),
+  /** 一键重试失败记录（用留档 payload 再入库） */
+  retryFailures: () =>
+    api.post<SyncOrderFailuresRetryResult>("/sync-orders/failures/retry"),
 };
 
 export const salesRecordsApi = {
