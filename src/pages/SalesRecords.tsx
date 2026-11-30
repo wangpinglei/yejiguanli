@@ -1,4 +1,4 @@
-import { useState, useMemo, useRef, useEffect } from "react";
+import { useState, useMemo, useRef, useEffect, useDeferredValue } from "react";
 import * as XLSX from "xlsx";
 import { useData } from "@/context/DataContext";
 import { useAuth } from "@/context/AuthContext";
@@ -639,14 +639,34 @@ export default function SalesRecords() {
     [similarityDismissals],
   );
 
+  /** 相似扫描较重：延后计算，避免拖慢勾选/筛选等轻量交互 */
+  const deferredSalesForSimilar = useDeferredValue(salesRecords);
+  const deferredNameMapsForSimilar = useDeferredValue(saleNameMaps);
+  const deferredDupSetForSimilar = useDeferredValue(duplicateRecordIdSet);
+
   /** 疑似相似（单位/订单类型可不同），排除确定重复与已确认不重复 */
   const similarRecordIdSet = useMemo(
-    () => collectSimilarRecordIds(salesRecords, saleNameMaps, {
-      duplicateIdSet: duplicateRecordIdSet,
+    () => collectSimilarRecordIds(deferredSalesForSimilar, deferredNameMapsForSimilar, {
+      duplicateIdSet: deferredDupSetForSimilar,
       dismissedFingerprints: dismissedSimilaritySet,
     }),
-    [salesRecords, saleNameMaps, duplicateRecordIdSet, dismissedSimilaritySet],
+    [
+      deferredSalesForSimilar,
+      deferredNameMapsForSimilar,
+      deferredDupSetForSimilar,
+      dismissedSimilaritySet,
+    ],
   );
+
+  const productById = useMemo(() => {
+    const map = new Map(products.map((p) => [p.id, p]));
+    return map;
+  }, [products]);
+
+  const personnelById = useMemo(() => {
+    const map = new Map(personnel.map((p) => [p.id, p]));
+    return map;
+  }, [personnel]);
 
   const domainOptions = useMemo(() => {
     const set = new Set<string>();
@@ -657,14 +677,13 @@ export default function SalesRecords() {
       else set.add(key);
     });
     // 销售记录里找不到产品时，也视作未分类
-    salesRecords.forEach((s) => {
-      const product = products.find((p) => p.id === s.productId);
-      if (!product) hasUncategorized = true;
-    });
+    for (const s of salesRecords) {
+      if (!productById.get(s.productId)) hasUncategorized = true;
+    }
     const list = Array.from(set).sort((a, b) => a.localeCompare(b, "zh-CN"));
     if (hasUncategorized) list.push(UNCATEGORIZED);
     return list;
-  }, [products, salesRecords]);
+  }, [products, salesRecords, productById]);
 
   const productTypeOptions = useMemo(() => {
     const map = new Map<string, string>();
@@ -689,18 +708,20 @@ export default function SalesRecords() {
     return Array.from(set).sort((a, b) => a.localeCompare(b, "zh-CN"));
   }, [salesRecords]);
 
+  const searchLower = search.toLowerCase();
   const baseFilteredRecords = useMemo(() => {
     return salesRecords
       .filter((s) => {
-        const person = personnel.find((p) => p.id === s.personnelId);
-        const product = products.find((p) => p.id === s.productId);
+        const person = personnelById.get(s.personnelId);
+        const product = productById.get(s.productId);
         const personName = person?.name || s.salesPersonName || "";
         const productName = product?.name || s.productName || "";
         const matchSearch =
-          personName.toLowerCase().includes(search.toLowerCase()) ||
-          productName.toLowerCase().includes(search.toLowerCase()) ||
-          (s.customerName || "").toLowerCase().includes(search.toLowerCase()) ||
-          (s.externalOrderId || "").toLowerCase().includes(search.toLowerCase());
+          !searchLower
+          || personName.toLowerCase().includes(searchLower)
+          || productName.toLowerCase().includes(searchLower)
+          || (s.customerName || "").toLowerCase().includes(searchLower)
+          || (s.externalOrderId || "").toLowerCase().includes(searchLower);
         const matchUnit =
           filterUnit === "all" || saleMatchesUnitFilter(s, filterUnit);
         const matchPerson =
@@ -726,8 +747,8 @@ export default function SalesRecords() {
       })
       .sort(compareSaleDateDesc);
   }, [
-    salesRecords, personnel, products, search, filterUnit, filterPerson, filterSync,
-    filterDomain, filterProduct, filterActivity, dateFrom, dateTo,
+    salesRecords, personnelById, productById, searchLower, filterUnit, filterPerson, filterSync,
+    filterDomain, filterProduct, filterActivity, dateFrom, dateTo, personnel,
   ]);
 
   const duplicateCountInFilters = useMemo(

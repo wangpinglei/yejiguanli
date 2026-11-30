@@ -1,3 +1,4 @@
+import { memo, useState } from "react";
 import {
   Popover,
   PopoverContent,
@@ -11,18 +12,7 @@ function lineClampClass(lineClamp: number): string {
   return "truncate";
 }
 
-/** 长文本列内折行（line-clamp），超出或另有 detailText 时可点击查看全文 */
-export function ExpandableCellText({
-  text,
-  detailText,
-  emptyText = "-",
-  label = "完整内容",
-  maxLen = 10,
-  lineClamp = 2,
-  className = "w-full min-w-0",
-  textClassName = "text-base",
-  align = "left",
-}: {
+type ExpandableCellTextProps = {
   text?: string;
   /** 弹层全文（可与列内 brief 不同） */
   detailText?: string;
@@ -34,7 +24,21 @@ export function ExpandableCellText({
   className?: string;
   textClassName?: string;
   align?: "left" | "center";
-}) {
+};
+
+/** 长文本列内折行；仅在点击时才挂载 Popover，避免表格内成百上千个 Radix 根节点拖慢点击 */
+function ExpandableCellTextInner({
+  text,
+  detailText,
+  emptyText = "-",
+  label = "完整内容",
+  maxLen = 10,
+  lineClamp = 2,
+  className = "w-full min-w-0",
+  textClassName = "text-base",
+  align = "left",
+}: ExpandableCellTextProps) {
+  const [open, setOpen] = useState(false);
   const value = (text || "").trim();
   if (!value) {
     return <span className={`${textClassName} text-muted-foreground`}>{emptyText}</span>;
@@ -47,12 +51,32 @@ export function ExpandableCellText({
   if (!needPopover) {
     return <span className={`${textClassName} ${wrap} ${alignCls} ${className}`}>{value}</span>;
   }
+
+  const btnClass = `${textClassName} ${alignCls} text-primary hover:underline cursor-pointer ${wrap} ${className}`;
+
+  // 关闭时不挂载 Popover：本页表格每行最多 6 个可展开格，50 行 ≈ 300 个常驻 Popover 会明显拖慢点击重绘
+  if (!open) {
+    return (
+      <button
+        type="button"
+        className={btnClass}
+        title="点击查看完整内容"
+        onClick={(e) => {
+          e.stopPropagation();
+          setOpen(true);
+        }}
+      >
+        {value}
+      </button>
+    );
+  }
+
   return (
-    <Popover>
+    <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <button
           type="button"
-          className={`${textClassName} ${alignCls} text-primary hover:underline cursor-pointer ${wrap} ${className}`}
+          className={btnClass}
           title="点击查看完整内容"
         >
           {value}
@@ -65,3 +89,5 @@ export function ExpandableCellText({
     </Popover>
   );
 }
+
+export const ExpandableCellText = memo(ExpandableCellTextInner);

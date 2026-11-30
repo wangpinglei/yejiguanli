@@ -902,7 +902,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
   }, []);
   const unreadCount = useMemo(() => notifications.filter((n) => !n.read).length, [notifications]);
 
-  const value: DataContextType = {
+  const value = useMemo<DataContextType>(() => ({
     salesUnits, personnel, products, salesRecords, allSalesRecords, syncedOrders, syncedLoading,
     costRecords, incomeRecords, revenueSettlements, costSettlements, unitProductSettlements, productPersonCommissions,
     teamMgmtCommissionRules,
@@ -924,7 +924,27 @@ export function DataProvider({ children }: { children: ReactNode }) {
     positionGroupLabels, addPositionGroupLabel, updatePositionGroupLabel, deletePositionGroupLabel, matchPositionLabel,
     markNotificationRead, markAllNotificationsRead, unreadCount,
     refreshAll, refreshSyncedOrders,
-  };
+  }), [
+    salesUnits, personnel, products, salesRecords, allSalesRecords, syncedOrders, syncedLoading,
+    costRecords, incomeRecords, revenueSettlements, costSettlements, unitProductSettlements, productPersonCommissions,
+    teamMgmtCommissionRules, activityCostRules, costChangeLogs, notifications, monthlyAdjustments, loading,
+    addSalesUnit, updateSalesUnit, deleteSalesUnit,
+    addPersonnel, updatePersonnel, deletePersonnel, mergePersonnel, enablePersonnelDistribution, transferPersonnel, adjustPersonnelPay, ensurePersonnelByName,
+    addProduct, updateProduct, deleteProduct, mergeProducts, ensureProductByName,
+    addSalesRecord, updateSalesRecord, deleteSalesRecord,
+    addCostRecord, updateCostRecord, deleteCostRecord,
+    addIncomeRecord, updateIncomeRecord, deleteIncomeRecord,
+    upsertRevenueSettlement, deleteRevenueSettlement,
+    upsertCostSettlement, deleteCostSettlement,
+    upsertUnitProductSettlement, batchUpsertUnitProductSettlements, deleteUnitProductSettlement,
+    upsertProductPersonCommission, batchUpsertProductPersonCommissions, deleteProductPersonCommission,
+    upsertTeamMgmtCommissionRule, deleteTeamMgmtCommissionRule,
+    upsertMonthlyAdjustment, deleteMonthlyAdjustment,
+    performanceTargets, upsertPerformanceTarget, deletePerformanceTarget, batchUpsertPerformanceTargets,
+    positionGroupLabels, addPositionGroupLabel, updatePositionGroupLabel, deletePositionGroupLabel, matchPositionLabel,
+    markNotificationRead, markAllNotificationsRead, unreadCount,
+    refreshAll, refreshSyncedOrders,
+  ]);
 
   return <DataContext.Provider value={value}>{children}</DataContext.Provider>;
 }
