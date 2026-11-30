@@ -208,19 +208,24 @@ export function SyncOrderFailuresDialog({
             </Select>
             <span>条</span>
           </div>
-          <div className="flex items-center gap-2">
-            {canRetry && (
-              <Button
-                type="button"
-                size="sm"
-                disabled={retrying || loading || total === 0}
-                onClick={() => void handleRetry()}
-                title="用失败记录中的原始订单再次写入销售记录"
-              >
-                <RotateCcw className={`mr-1.5 h-4 w-4 ${retrying ? "animate-spin" : ""}`} />
-                {retrying ? "同步中…" : "一键重新同步"}
-              </Button>
-            )}
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              className="bg-cyan-600 text-white hover:bg-cyan-700"
+              disabled={!canRetry || retrying || loading || total === 0}
+              onClick={() => void handleRetry()}
+              title={
+                !canRetry
+                  ? "需要销售记录编辑权限才能重新同步"
+                  : total === 0
+                    ? "暂无失败记录"
+                    : "用失败记录中的原始订单再次写入销售记录"
+              }
+            >
+              <RotateCcw className={`mr-1.5 h-4 w-4 ${retrying ? "animate-spin" : ""}`} />
+              {retrying ? "同步中…" : "一键重新同步"}
+            </Button>
             <Button
               type="button"
               variant="outline"
