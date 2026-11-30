@@ -791,20 +791,8 @@ export default function Payroll() {
     )
   }, [rows])
 
-  async function handleWritePayrollToCost(scope: 'current' | 'all') {
-    if (!canWriteSalaryCost) {
-      alert('无写入权限。请开通「工资核算 / 成本录入 / 盈亏分析」编辑权限。')
-      return
-    }
-    const targetUnitIds =
-      scope === 'current' && filterUnitId
-        ? [filterUnitId]
-        : scopedUnits.map((u) => u.id)
-    if (targetUnitIds.length === 0 || scopedPayrollRows.length === 0) {
-      alert('请先选择单位并完成工资核算')
-      return
-    }
-    const lines = targetUnitIds.map((uid) => {
+  function buildPayrollCostLines(targetUnitIds: string[]) {
+    return targetUnitIds.map((uid) => {
       const amounts = sumPayrollCostForUnit(scopedPayrollRows, {
         unitId: uid,
         yearMonth,
@@ -818,63 +806,70 @@ export default function Payroll() {
       const name = salesUnits.find((u) => u.id === uid)?.name || uid
       return { uid, name, amounts }
     })
-    const preview = lines
-      .map(
-        (l) =>
-          `${l.name}：应发 ${formatCurrency(l.amounts.salaryPay)} + 企业社保公积金 ${formatCurrency(l.amounts.socialHousing)}`,
+  }
+
+  /** 将工资应发写入盈亏成本（不弹确认，由调用方确认） */
+  async function writePayrollCostLines(
+    lines: ReturnType<typeof buildPayrollCostLines>,
+  ) {
+    const operator = {
+      name: user?.name || user?.username || '',
+      id: user?.id || '',
+    }
+    for (const line of lines) {
+      const payload = buildSalaryEstimateCostPayload(
+        line.uid,
+        yearMonth,
+        line.amounts,
+        {
+          operatorName: operator.name,
+          source: 'payroll',
+        },
       )
-      .join('\n')
-    const ok = window.confirm(
-      `将 ${monthLabelForYm(yearMonth)} 工资核算结果写入盈亏成本（覆盖同月测算薪酬）？\n\n${preview}\n\n写入后盈亏以该成本为准，不再叠加档案实时测算。`,
-    )
-    if (!ok) return
-    setWritingSalaryCost(true)
-    try {
-      const operator = {
-        name: user?.name || user?.username || '',
-        id: user?.id || '',
+      const existing = findSalaryEstimateCostRecord(
+        costRecords,
+        line.uid,
+        yearMonth,
+      )
+      const reason = existing
+        ? `工资导出覆盖 ${yearMonth} 测算薪酬成本`
+        : `工资导出写入 ${yearMonth} 测算薪酬成本`
+      if (existing) {
+        await updateCostRecord(existing.id, payload, reason, operator)
+      } else {
+        await addCostRecord(payload, reason, operator)
       }
-      for (const line of lines) {
-        const payload = buildSalaryEstimateCostPayload(
-          line.uid,
-          yearMonth,
-          line.amounts,
-          {
-            operatorName: operator.name,
-            source: 'payroll',
-          },
-        )
-        const existing = findSalaryEstimateCostRecord(
-          costRecords,
-          line.uid,
-          yearMonth,
-        )
-        const reason = existing
-          ? `工资核算覆盖 ${yearMonth} 测算薪酬成本`
-          : `工资核算写入 ${yearMonth} 测算薪酬成本`
-        if (existing) {
-          await updateCostRecord(existing.id, payload, reason, operator)
-        } else {
-          await addCostRecord(payload, reason, operator)
-        }
-      }
-      alert(`已写入 ${lines.length} 个单位的薪酬成本，可到盈亏分析查看。`)
-    } catch (e: any) {
-      alert('写入失败: ' + (e?.message || '未知错误'))
-    } finally {
-      setWritingSalaryCost(false)
     }
   }
 
+  /** 导出工资表：确认一次 = 导出 Excel + 同步更新盈亏成本 */
   async function handleExportExcel() {
     if (scopedPayrollRows.length === 0) {
       alert('请先在「纳入工资核算单位」中选择单位并确认月份')
       return
     }
+    const targetUnitIds = scopedUnits.map((u) => u.id)
+    const costLines = canWriteSalaryCost
+      ? buildPayrollCostLines(targetUnitIds)
+      : []
+    const costPreview = costLines
+      .map(
+        (l) =>
+          `· ${l.name}：应发 ${formatCurrency(l.amounts.salaryPay)} + 企业社保公积金 ${formatCurrency(l.amounts.socialHousing)}`,
+      )
+      .join('\n')
     const exportOk = window.confirm(
-      `将导出 ${monthLabelForYm(yearMonth)}、纳入核算的 ${scopedUnits.length} 个单位、共 ${scopedPayrollRows.length} 人的工资表及核算明细（多 Sheet）。\n页面当前仅显示「${filterUnitName || '未选单位'}」，导出包含范围内全部单位。是否继续？`,
+      `确认导出 ${monthLabelForYm(yearMonth)} 工资？\n`
+      + `纳入 ${scopedUnits.length} 个单位、共 ${scopedPayrollRows.length} 人（含核算明细多 Sheet）。\n`
+      + `页面当前仅显示「${filterUnitName || '未选单位'}」，导出为范围内全部单位。\n\n`
+      + (canWriteSalaryCost
+        ? `同时将应发结果更新到盈亏成本（覆盖同月测算薪酬，只扣一次）：\n${costPreview}\n\n`
+        : '')
+      + '确定后：先导出 Excel，再更新成本数据。',
     )
     if (!exportOk) return
+
+    setWritingSalaryCost(true)
     try {
       await downloadPayrollWorkbook({
         yearMonth,
@@ -892,9 +887,17 @@ export default function Payroll() {
         teamMgmtContext,
         getArchiveInsurance,
       })
+      if (canWriteSalaryCost && costLines.length > 0) {
+        await writePayrollCostLines(costLines)
+        alert(
+          `导出完成，并已更新 ${costLines.length} 个单位的盈亏薪酬成本。`,
+        )
+      }
     } catch (err) {
       console.error(err)
-      alert(err instanceof Error ? err.message : '导出失败')
+      alert(err instanceof Error ? err.message : '导出或更新成本失败')
+    } finally {
+      setWritingSalaryCost(false)
     }
   }
 
@@ -1139,40 +1142,21 @@ export default function Payroll() {
             )}
             <Button
               type="button"
-              disabled={scopedPayrollRows.length === 0}
+              disabled={scopedPayrollRows.length === 0 || writingSalaryCost}
               onClick={() => void handleExportExcel()}
+              title={
+                canWriteSalaryCost
+                  ? '导出工资表，并同步把应发更新到盈亏成本'
+                  : '导出工资表及核算明细'
+              }
             >
               <FileSpreadsheet className="mr-1.5 h-3.5 w-3.5" />
-              导出 Excel（含核算明细）
+              {writingSalaryCost
+                ? '导出并更新中…'
+                : canWriteSalaryCost
+                  ? '导出工资并更新盈亏成本'
+                  : '导出 Excel（含核算明细）'}
             </Button>
-            {canWriteSalaryCost && (
-              <>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  disabled={
-                    writingSalaryCost
-                    || rows.length === 0
-                    || !filterUnitId
-                  }
-                  onClick={() => void handleWritePayrollToCost('current')}
-                  title="把当前单位本月应发+企业社保公积金写入盈亏成本"
-                >
-                  <Upload className="mr-1.5 h-3.5 w-3.5" />
-                  {writingSalaryCost ? '写入中…' : '本单位写入盈亏成本'}
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={writingSalaryCost || scopedPayrollRows.length === 0}
-                  onClick={() => void handleWritePayrollToCost('all')}
-                  title="把纳入核算的全部单位本月应发写入盈亏成本"
-                >
-                  <Upload className="mr-1.5 h-3.5 w-3.5" />
-                  全部单位写入盈亏成本
-                </Button>
-              </>
-            )}
             {entryMode === 'insurance' && (
               <Button
                 type="button"
@@ -2197,7 +2181,7 @@ export default function Payroll() {
               </span>
               {canWriteSalaryCost && (
                 <span className="w-full text-xs text-muted-foreground">
-                  「写入盈亏成本」= 应发合计 + 企业社保公积金（档案），覆盖同月测算薪酬；盈亏只扣这一次。
+                  点上方「导出工资并更新盈亏成本」：导出一次即确认更新一次（应发+企业社保公积金写入盈亏，覆盖同月测算）。
                 </span>
               )}
             </div>
