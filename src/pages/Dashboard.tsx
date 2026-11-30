@@ -365,19 +365,29 @@ export default function Dashboard() {
               <Building2 className="h-4 w-4" />
               本期各单位进款
             </CardTitle>
-            <CardDescription>{dashboard.current.label}</CardDescription>
+            <CardDescription>
+              {dashboard.current.label}
+              {unitRanking.length > 0
+                ? ` · 共 ${unitRanking.length} 个单位按进款排名`
+                : ""}
+            </CardDescription>
           </CardHeader>
           <CardContent>
-            <div className="max-h-[300px] space-y-2 overflow-y-auto">
+            <div className="max-h-[min(70vh,560px)] space-y-2 overflow-y-auto">
               {unitRanking.length === 0 ? (
                 <p className="py-8 text-center text-sm text-muted-foreground">暂无数据</p>
               ) : (
-                unitRanking.slice(0, 12).map((row) => (
+                unitRanking.map((row, idx) => (
                   <div
                     key={row.unitId}
                     className="flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-sm"
                   >
-                    <span className="truncate font-medium">{row.name}</span>
+                    <div className="flex min-w-0 items-center gap-2">
+                      <span className="w-6 shrink-0 text-xs tabular-nums text-muted-foreground">
+                        {idx + 1}
+                      </span>
+                      <span className="truncate font-medium">{row.name}</span>
+                    </div>
                     <span className="shrink-0 font-semibold text-blue-600">
                       {formatCurrency(row.amount)}
                     </span>

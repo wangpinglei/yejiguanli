@@ -361,6 +361,7 @@ export function buildUnitReceiptRanking(
       row.orderIds.add(sale.id)
     }
   }
+  // 筛选范围内全部单位都参与排名（无进款排在后面），避免只展示 Top N
   return Array.from(map.entries())
     .map(([unitId, { amount, orderIds }]) => ({
       unitId,
@@ -368,6 +369,9 @@ export function buildUnitReceiptRanking(
       amount: roundMoney(amount),
       count: orderIds.size,
     }))
-    .filter((r) => r.amount > 0 || r.count > 0)
-    .sort((a, b) => b.amount - a.amount)
+    .sort((a, b) => {
+      if (b.amount !== a.amount) return b.amount - a.amount
+      if (b.count !== a.count) return b.count - a.count
+      return a.name.localeCompare(b.name, 'zh-CN')
+    })
 }
