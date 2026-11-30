@@ -694,11 +694,6 @@ export default function SalesUnits() {
               </p>
               <div className="grid grid-cols-2 gap-4">
                 <RoleNameInput
-                  label="集团管理"
-                  value={form.groupAdminName}
-                  onChange={(v) => setForm({ ...form, groupAdminName: v })}
-                />
-                <RoleNameInput
                   label="军工干部"
                   value={form.militaryCadreName}
                   onChange={(v) => setForm({ ...form, militaryCadreName: v })}
