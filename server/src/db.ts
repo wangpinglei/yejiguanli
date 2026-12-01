@@ -667,6 +667,7 @@ function initSchema() {
   ]);
 
   // 旧数据：从 id 中的时间戳回填录入时间（generateId = prefix_Date.now()_rand）
+  // 注意：node:sqlite 无 db.transaction，须用 BEGIN/COMMIT（勿在此调 runInTransaction，避免 getDb 递归语义混淆）
   {
     const missing = db
       .prepare(
@@ -675,13 +676,21 @@ function initSchema() {
       .all() as Array<{ id: string }>;
     if (missing.length > 0) {
       const upd = db.prepare(`UPDATE sales_records SET created_at = ? WHERE id = ?`);
-      const tx = db.transaction((rows: Array<{ id: string }>) => {
-        for (const row of rows) {
+      db.exec("BEGIN");
+      try {
+        for (const row of missing) {
           const ca = createdAtFromSalesRecordId(row.id);
           if (ca) upd.run(ca, row.id);
         }
-      });
-      tx(missing);
+        db.exec("COMMIT");
+      } catch (err) {
+        try {
+          db.exec("ROLLBACK");
+        } catch {
+          // ignore
+        }
+        throw err;
+      }
     }
   }
 
