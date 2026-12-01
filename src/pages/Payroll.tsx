@@ -111,6 +111,13 @@ function monthLabelForYm(yearMonth: string): string {
     : yearMonth
 }
 
+/** 进入工资核算时默认核算「上月」薪酬（仍可用 month 控件改选） */
+function defaultPayrollYearMonth(): string {
+  const now = new Date()
+  const d = new Date(now.getFullYear(), now.getMonth() - 1, 1, 12)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+}
+
 function showPayrollCol(
   mode: PayrollEntryMode,
   col:
@@ -254,7 +261,7 @@ export default function Payroll() {
     return false
   }
 
-  const [yearMonth, setYearMonth] = useState(() => new Date().toISOString().slice(0, 7))
+  const [yearMonth, setYearMonth] = useState(() => defaultPayrollYearMonth())
   const [scopeUnitIds, setScopeUnitIds] = useState<string[]>(() => loadPayrollScopeUnitIds())
   const [draftScopeIds, setDraftScopeIds] = useState<string[]>(() => loadPayrollScopeUnitIds())
   const [entries, setEntries] = useState<Record<string, PayrollMonthEntry>>({})
@@ -1098,6 +1105,9 @@ export default function Payroll() {
                 value={yearMonth}
                 onChange={(e) => setYearMonth(e.target.value)}
               />
+              <p className="text-[11px] text-muted-foreground">
+                默认上月，可手动改选
+              </p>
             </div>
             <div className="space-y-1">
               <Label>核算单位</Label>
