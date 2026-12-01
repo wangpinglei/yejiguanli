@@ -5,7 +5,7 @@ import { useAuth } from "@/context/AuthContext";
 import { usePermissions } from "@/hooks/usePermissions";
 import { ExpandableCellText } from "@/components/ExpandableCellText";
 import { PageHeader } from "@/components/PageHeader";
-import { formatCurrency, formatDate, formatDateTime } from "@/lib/format";
+import { formatCurrency, formatDate, formatDateTime, roundMoney } from "@/lib/format";
 import {
   calcSalePersonCommissionPreview,
   calcSalePersonCommissionPreviewFromRecord,
@@ -2448,11 +2448,21 @@ export default function SalesRecords() {
                   </TableHead>
                   <TableHead className="h-14 min-w-[7rem] px-3 text-right text-base">订单金额</TableHead>
                   <TableHead className="h-14 min-w-[7rem] px-3 text-right text-base">实收金额</TableHead>
-                  <TableHead className="h-14 min-w-[7rem] px-3 text-right text-base">成本扣除</TableHead>
+                  <TableHead
+                    className="h-14 min-w-[7rem] px-3 text-right text-base"
+                    title="整单只扣一次。筛选人员或单位时，主数字是本份额摊到的扣除，下方为整单扣除"
+                  >
+                    成本扣除
+                  </TableHead>
                   <TableHead className="h-14 w-[11rem] min-w-[11rem] max-w-[11rem] px-3 text-left text-base">
                     扣除原因
                   </TableHead>
-                  <TableHead className="h-14 min-w-[7rem] px-3 text-right text-base">计佣基数</TableHead>
+                  <TableHead
+                    className="h-14 min-w-[7rem] px-3 text-right text-base"
+                    title="扣成本后的计佣基数。筛选人员或单位时，主数字是本份额，下方为整单"
+                  >
+                    计佣基数
+                  </TableHead>
                   <TableHead className="h-14 min-w-[7rem] px-3 text-base">订单类型</TableHead>
                   <TableHead className="h-14 w-[8rem] min-w-[8rem] max-w-[8rem] px-3 text-base">
                     销售单位
@@ -2614,18 +2624,47 @@ export default function SalesRecords() {
                         record,
                         product,
                       );
+                      const fullAmount = Number(record.totalAmount) || 0;
+                      const shareAmount =
+                        filterPerson !== "all" || filterUnit !== "all"
+                          ? getFilteredShareAmount(record)
+                          : fullAmount;
+                      const showingShare =
+                        (filterPerson !== "all" || filterUnit !== "all")
+                        && getSaleShares(record).length >= 2
+                        && shareAmount !== fullAmount
+                        && fullAmount > 0;
+                      const shareRatio = showingShare ? shareAmount / fullAmount : 1;
+                      const displayCost = showingShare
+                        ? roundMoney(costInfo.cost * shareRatio)
+                        : costInfo.cost;
+                      const displayNet = showingShare
+                        ? roundMoney(Math.max(0, shareAmount - displayCost))
+                        : costInfo.netAmount;
+                      const costBrief = costInfo.cost <= 0
+                        ? "无业绩扣除"
+                        : showingShare
+                          ? `${costRemarkBrief}（本份额摊扣，整单只扣一次）`
+                          : costRemarkBrief;
                       return (
                         <>
                           <TableCell className="px-3 py-3 text-right text-amber-800 whitespace-nowrap">
-                            {formatCurrency(costInfo.cost)}
+                            {formatCurrency(displayCost)}
+                            {showingShare && costInfo.cost > 0 && (
+                              <div className="text-xs font-normal text-muted-foreground">
+                                整单 {formatCurrency(costInfo.cost)}
+                              </div>
+                            )}
                           </TableCell>
                           <TableCell className="w-[11rem] min-w-[11rem] max-w-[11rem] px-3 py-3 align-top">
                             <ExpandableCellText
-                              text={
-                                costInfo.cost <= 0 ? "无业绩扣除" : costRemarkBrief
-                              }
+                              text={costBrief}
                               detailText={
-                                costInfo.cost <= 0 ? undefined : costRemarkFull
+                                costInfo.cost <= 0
+                                  ? undefined
+                                  : showingShare
+                                    ? `${costRemarkFull}。整单只扣 ${formatCurrency(costInfo.cost)}，本份额按实收比例摊 ${formatCurrency(displayCost)}。`
+                                    : costRemarkFull
                               }
                               label="扣除原因"
                               emptyText="无业绩扣除"
@@ -2635,7 +2674,12 @@ export default function SalesRecords() {
                             />
                           </TableCell>
                           <TableCell className="px-3 py-3 text-right font-medium text-sky-800 whitespace-nowrap">
-                            {formatCurrency(costInfo.netAmount)}
+                            {formatCurrency(displayNet)}
+                            {showingShare && (
+                              <div className="text-xs font-normal text-muted-foreground">
+                                整单 {formatCurrency(costInfo.netAmount)}
+                              </div>
+                            )}
                           </TableCell>
                         </>
                       );
