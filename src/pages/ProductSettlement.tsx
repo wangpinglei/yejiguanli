@@ -105,8 +105,8 @@ export default function ProductSettlement() {
   const [expandedSettleProductIds, setExpandedSettleProductIds] = useState<Set<string>>(new Set());
   const [selectedDomainKeys, setSelectedDomainKeys] = useState<string[]>([]);
   const [settleConfigExpanded, setSettleConfigExpanded] = useState(true);
-  /** 配置缺口速查：未设结算 / 未设个人提成 */
-  const [configGapFilter, setConfigGapFilter] = useState<'all' | 'noSettle' | 'noCommission'>('all');
+  /** 配置缺口速查：未设结算（个人提成缺口改在「人员管理」） */
+  const [configGapFilter, setConfigGapFilter] = useState<'all' | 'noSettle'>('all');
   /** 结算列表视角：按单位（默认）| 按产品 */
   const [settleViewMode, setSettleViewMode] = useState<'unit' | 'product'>('unit');
   const [mergeOpen, setMergeOpen] = useState(false);
@@ -141,19 +141,11 @@ export default function ProductSettlement() {
     return filteredProducts.filter((p) => !configuredIds.has(p.id));
   }, [filteredProducts, upsList]);
 
-  const productsMissingCommission = useMemo(() => {
-    const configuredIds = new Set(ppcList.map((x) => x.productId));
-    return filteredProducts.filter((p) => !configuredIds.has(p.id));
-  }, [filteredProducts, ppcList]);
-
   // 按上方勾选的业务域过滤结算配置产品；缺口速查可绕过业务域勾选
   const settleConfigProducts = useMemo(() => {
     let list = filteredProducts;
     if (configGapFilter === 'noSettle') {
       const ids = new Set(productsMissingSettle.map((p) => p.id));
-      list = list.filter((p) => ids.has(p.id));
-    } else if (configGapFilter === 'noCommission') {
-      const ids = new Set(productsMissingCommission.map((p) => p.id));
       list = list.filter((p) => ids.has(p.id));
     } else if (selectedDomainKeys.length === 0) {
       return [];
@@ -165,21 +157,20 @@ export default function ProductSettlement() {
     return list;
   }, [
     filteredProducts, selectedDomainKeys, configGapFilter,
-    productsMissingSettle, productsMissingCommission,
+    productsMissingSettle,
   ]);
 
   // 按单位视角始终可看；按产品需勾选业务域或走缺口速查
   const showProductSettleList =
     configGapFilter !== 'all' || selectedDomainKeys.length > 0;
 
-  function handleToggleGapFilter(next: 'noSettle' | 'noCommission') {
+  function handleToggleGapFilter(next: 'noSettle') {
     setConfigGapFilter((prev) => {
       const value = prev === next ? 'all' : next;
       if (value !== 'all') {
         setSettleConfigExpanded(true);
-        const gapList = value === 'noSettle' ? productsMissingSettle : productsMissingCommission;
         const keys = Array.from(
-          new Set(gapList.map((p) => getProductDomainKey(p))),
+          new Set(productsMissingSettle.map((p) => getProductDomainKey(p))),
         );
         if (keys.length > 0) setSelectedDomainKeys(keys);
       }
@@ -467,7 +458,7 @@ export default function ProductSettlement() {
           </CardContent>
         </Card>
         <Card className="hover:shadow-md transition-shadow">
-          <Link to="/personnel" className="block">
+          <Link to="/personnel?commissionGap=1" className="block">
             <CardContent className="flex items-center gap-4 p-5">
               <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-violet-50">
                 <Percent className="h-6 w-6 text-violet-600" />
@@ -475,7 +466,9 @@ export default function ProductSettlement() {
               <div>
                 <p className="text-sm text-muted-foreground">{selectedMonth} 销售提成合计</p>
                 <p className="text-xl font-bold text-violet-600">{formatCurrency(totalMonthSalesCommission)}</p>
-                <p className="text-[10px] text-muted-foreground">个人提成请到人员管理配置</p>
+                <p className="text-[10px] text-violet-700 underline-offset-2 hover:underline">
+                  去人员管理 · 未配提成清单
+                </p>
               </div>
             </CardContent>
           </Link>
@@ -535,17 +528,11 @@ export default function ProductSettlement() {
           <AlertTriangle className="mr-1.5 h-3.5 w-3.5" />
           未设结算（{productsMissingSettle.length}）
         </Button>
-        <Button
-          type="button"
-          size="sm"
-          variant={configGapFilter === 'noCommission' ? 'default' : 'outline'}
-          className={configGapFilter === 'noCommission'
-            ? ''
-            : 'border-violet-300 text-violet-800 hover:bg-violet-50'}
-          onClick={() => handleToggleGapFilter('noCommission')}
-        >
-          <Percent className="mr-1.5 h-3.5 w-3.5" />
-          未设提成（{productsMissingCommission.length}）
+        <Button type="button" size="sm" variant="outline" asChild>
+          <Link to="/personnel?commissionGap=1">
+            <Percent className="mr-1.5 h-3.5 w-3.5" />
+            未配提成 → 人员管理
+          </Link>
         </Button>
         {configGapFilter !== 'all' && (
           <Button
@@ -590,23 +577,11 @@ export default function ProductSettlement() {
               <h3 className="text-base font-semibold">
                 {configGapFilter === 'noSettle'
                   ? '未设置结算比例的产品'
-                  : configGapFilter === 'noCommission'
-                    ? '未设置销售提成的产品'
-                    : '产品结算配置'}
+                  : '产品结算配置'}
               </h3>
               <p className="text-xs text-muted-foreground mt-0.5">
                 {configGapFilter === 'noSettle' && (
                   <>共 {productsMissingSettle.length} 个产品尚无任意单位结算配置</>
-                )}
-                {configGapFilter === 'noCommission' && (
-                  <>
-                    共 {productsMissingCommission.length} 个产品尚无「人员×产品」个人提成；
-                    请到
-                    <Link to="/personnel" className="mx-1 text-violet-700 underline">
-                      人员管理
-                    </Link>
-                    按人配置。下方仍可查看/补全结算。
-                  </>
                 )}
                 {configGapFilter === 'all' && settleViewMode === 'unit' && (
                   <>按销售单位查看各业务域产品的结算比例；未配置项高亮提示</>
@@ -670,7 +645,6 @@ export default function ProductSettlement() {
             units={units}
             products={filteredProducts}
             upsList={upsList}
-            ppcList={ppcList}
             monthlySales={monthlySales}
             selectedMonth={selectedMonth}
             canEdit={canEdit}
@@ -687,7 +661,7 @@ export default function ProductSettlement() {
         {settleConfigExpanded && settleViewMode === 'product' && !showProductSettleList && (
           <Card className="border-dashed">
             <CardContent className="py-10 text-center text-sm text-muted-foreground">
-              请先在上方勾选业务域，或点击「未设结算 / 未设提成」速查配置缺口
+              请先在上方勾选业务域，或点击「未设结算」速查结算缺口；个人提成请到人员管理配置
             </CardContent>
           </Card>
         )}
@@ -701,7 +675,6 @@ export default function ProductSettlement() {
           const configuredCount = configuredUps.length;
           const excludeMgmtCount = configuredUps.filter((u) => u.excludeFromTeamMgmt).length;
           const excludePerfCount = configuredUps.filter((u) => u.excludeFromPerformance).length;
-          const hasCommission = ppcList.some((x) => x.productId === product.id);
           return (
             <Card key={product.id}>
               <CardContent className="p-0">
@@ -727,11 +700,6 @@ export default function ProductSettlement() {
                         {configuredCount === 0 && (
                           <Badge variant="outline" className="border-amber-300 text-amber-800 text-[10px] px-1.5 py-0">
                             未设结算
-                          </Badge>
-                        )}
-                        {!hasCommission && (
-                          <Badge variant="outline" className="border-violet-300 text-violet-800 text-[10px] px-1.5 py-0">
-                            未设提成
                           </Badge>
                         )}
                       </p>
@@ -913,9 +881,7 @@ export default function ProductSettlement() {
             <CardContent className="py-12 text-center text-muted-foreground text-sm">
               {configGapFilter === 'noSettle'
                 ? '当前筛选下没有未设置结算的产品'
-                : configGapFilter === 'noCommission'
-                  ? '当前筛选下没有未设置销售提成的产品'
-                  : '所选业务域下暂无匹配产品（可调整搜索，或先为产品设置业务域）'}
+                : '所选业务域下暂无匹配产品（可调整搜索，或先为产品设置业务域）'}
             </CardContent>
           </Card>
         )}

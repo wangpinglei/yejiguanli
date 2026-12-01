@@ -3,7 +3,7 @@
  * 单位 → 业务域 → 产品，比产品×单位矩阵更直观
  */
 import { useMemo, useState } from 'react'
-import type { Product, SalesUnit, UnitProductSettlement, ProductPersonCommission, SalesRecord } from '@/types'
+import type { Product, SalesUnit, UnitProductSettlement, SalesRecord } from '@/types'
 import { formatCurrency } from '@/lib/format'
 import { calcSaleSettlementIncome, formatSettlementPeriod } from '@/lib/settlement'
 import {
@@ -28,14 +28,13 @@ type Props = {
   units: SalesUnit[]
   products: Product[]
   upsList: UnitProductSettlement[]
-  ppcList: ProductPersonCommission[]
   monthlySales: SalesRecord[]
   selectedMonth: string
   canEdit: boolean
   /** 业务域筛选；空 = 全部 */
   selectedDomainKeys: string[]
   search: string
-  gapFilter: 'all' | 'noSettle' | 'noCommission'
+  gapFilter: 'all' | 'noSettle'
   onEdit: (productId: string, unitId: string) => void
   onClear: (productId: string, unitId: string) => void
 }
@@ -47,7 +46,6 @@ type DomainGroup = {
     product: Product
     ups?: UnitProductSettlement
     income: number
-    hasCommission: boolean
   }>
 }
 
@@ -62,7 +60,6 @@ export default function MUnitSettlementList({
   units,
   products,
   upsList,
-  ppcList,
   monthlySales,
   selectedMonth,
   canEdit,
@@ -110,12 +107,9 @@ export default function MUnitSettlementList({
     const map = new Map<string, DomainGroup>()
     for (const product of productsFiltered) {
       const ups = findUps(product.id, unitId)
-      const hasCommission = ppcList.some((x) => x.productId === product.id)
       const isGapSettle = !ups
-      const isGapCommission = !hasCommission
 
       if (gapFilter === 'noSettle' && !isGapSettle) continue
-      if (gapFilter === 'noCommission' && !isGapCommission) continue
       if (onlyShowGaps && ups) continue
 
       const key = getProductDomainKey(product)
@@ -129,7 +123,6 @@ export default function MUnitSettlementList({
         product,
         ups,
         income: calcUnitIncome(product.id, unitId),
-        hasCommission,
       })
     }
     return Array.from(map.values())
@@ -255,7 +248,7 @@ export default function MUnitSettlementList({
                             </TableRow>
                           </TableHeader>
                           <TableBody>
-                            {group.rows.map(({ product, ups, income, hasCommission }) => (
+                            {group.rows.map(({ product, ups, income }) => (
                               <TableRow
                                 key={product.id}
                                 className={!ups ? 'bg-amber-50/50' : undefined}
@@ -269,14 +262,6 @@ export default function MUnitSettlementList({
                                         className="border-amber-300 text-amber-800 text-[10px] px-1.5 py-0"
                                       >
                                         未设结算
-                                      </Badge>
-                                    )}
-                                    {!hasCommission && (
-                                      <Badge
-                                        variant="outline"
-                                        className="border-violet-300 text-violet-800 text-[10px] px-1.5 py-0"
-                                      >
-                                        未设提成
                                       </Badge>
                                     )}
                                   </div>

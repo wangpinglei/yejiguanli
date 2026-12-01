@@ -336,6 +336,16 @@ export default function PersonnelPage() {
     next.delete('product')
     setSearchParams(next, { replace: true })
   }, [searchParams, personnel, setSearchParams])
+
+  /** 业务域结算等入口：/personnel?commissionGap=1 → 打开未配提成清单 */
+  useEffect(() => {
+    const gap = searchParams.get('commissionGap')
+    if (gap !== '1' && gap !== 'true') return
+    setFilterCommission('missing')
+    const next = new URLSearchParams(searchParams)
+    next.delete('commissionGap')
+    setSearchParams(next, { replace: true })
+  }, [searchParams, setSearchParams])
   const [editingAssignment, setEditingAssignment] = useState<PersonnelUnitAssignment | null>(null);
   const [editAssignmentUnitId, setEditAssignmentUnitId] = useState("");
   const [editAssignmentStart, setEditAssignmentStart] = useState("");
