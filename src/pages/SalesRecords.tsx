@@ -1,4 +1,12 @@
-import { useState, useMemo, useRef, useEffect, useDeferredValue } from "react";
+import {
+  useState,
+  useMemo,
+  useRef,
+  useEffect,
+  useDeferredValue,
+  useCallback,
+  startTransition,
+} from "react";
 import * as XLSX from "xlsx";
 import { useData } from "@/context/DataContext";
 import { useAuth } from "@/context/AuthContext";
@@ -748,7 +756,9 @@ export default function SalesRecords() {
     return Array.from(set).sort((a, b) => a.localeCompare(b, "zh-CN"));
   }, [salesRecords]);
 
-  const searchLower = search.toLowerCase();
+  /** 搜索延后过滤，避免每敲一字都扫全量销售记录 */
+  const deferredSearch = useDeferredValue(search);
+  const searchLower = deferredSearch.toLowerCase();
   const baseFilteredRecords = useMemo(() => {
     return salesRecords
       .filter((s) => {
@@ -1485,7 +1495,7 @@ export default function SalesRecords() {
   }
 
   /** 当前筛选下该单计入的业绩（按分业绩归属单位份额，非整单） */
-  function getFilteredShareAmount(s: SalesRecord): number {
+  const getFilteredShareAmount = useCallback((s: SalesRecord): number => {
     if (filterPerson !== "all") {
       return getPersonShareAmount(s, filterPerson);
     }
@@ -1501,16 +1511,16 @@ export default function SalesRecords() {
       return s.salesUnitId === filterUnit ? (Number(s.totalAmount) || 0) : 0;
     }
     return Number(s.totalAmount) || 0;
-  }
+  }, [filterPerson, filterUnit, personnel]);
 
   /** 当前筛选下该单提成预估（扣成本后计佣基数，与工资核算一致） */
-  function getFilteredCommission(s: SalesRecord): number {
-    const product = findProductById(products, s.productId);
+  const getFilteredCommission = useCallback((s: SalesRecord): number => {
+    const product = productById.get(s.productId) || findProductById(products, s.productId);
     if (filterPerson !== "all") {
       const amount = getPersonShareAmount(s, filterPerson);
       if (!(amount > 0)) return 0;
       const collab = getSaleShares(s).find((c) => c.personnelId === filterPerson);
-      const person = personnel.find((x) => x.id === filterPerson);
+      const person = personnelById.get(filterPerson);
       const unitCandidates = [
         collab?.salesUnitId,
         person ? (resolveUnitIdAt(person, s.saleDate) || person.salesUnitId) : "",
@@ -1564,13 +1574,32 @@ export default function SalesRecords() {
       personnelId: primaryId,
       salesUnitId: s.salesUnitId,
     });
-  }
+  }, [
+    filterPerson,
+    filterUnit,
+    personnel,
+    personnelById,
+    productById,
+    products,
+    ppcList,
+  ]);
 
-  const totalRevenue = filteredRecords.reduce((sum, s) => sum + getFilteredShareAmount(s), 0);
-  const totalCommission = filteredRecords.reduce(
-    (sum, s) => sum + getFilteredCommission(s),
-    0,
-  );
+  /**
+   * 提成预估较重：按筛选结果缓存合计与逐行金额。
+   * 勾选只改 selectedIds 时直接复用，避免每次点击重算上千笔。
+   */
+  const { totalRevenue, totalCommission, commissionById } = useMemo(() => {
+    let revenue = 0;
+    let commission = 0;
+    const map = new Map<string, number>();
+    for (const s of filteredRecords) {
+      revenue += getFilteredShareAmount(s);
+      const c = getFilteredCommission(s);
+      commission += c;
+      map.set(s.id, c);
+    }
+    return { totalRevenue: revenue, totalCommission: commission, commissionById: map };
+  }, [filteredRecords, getFilteredShareAmount, getFilteredCommission]);
 
   const filterHintWeak = filterUnit === "all" && !dateFrom && !dateTo;
 
@@ -2073,7 +2102,15 @@ export default function SalesRecords() {
               className="h-10 border-sky-200 bg-white pl-10 text-base"
             />
           </div>
-          <Select value={filterUnit} onValueChange={(v) => { setFilterUnit(v); setFilterPerson("all"); }}>
+          <Select
+            value={filterUnit}
+            onValueChange={(v) => {
+              startTransition(() => {
+                setFilterUnit(v);
+                setFilterPerson("all");
+              });
+            }}
+          >
             <SelectTrigger className="h-10 w-44 border-sky-200 bg-white text-base font-medium">
               <SelectValue placeholder="筛选单位" />
             </SelectTrigger>
@@ -2082,7 +2119,10 @@ export default function SalesRecords() {
               {salesUnits.map((u) => <SelectItem key={u.id} value={u.id}>{u.name}</SelectItem>)}
             </SelectContent>
           </Select>
-          <Select value={filterPerson} onValueChange={setFilterPerson}>
+          <Select
+            value={filterPerson}
+            onValueChange={(v) => startTransition(() => setFilterPerson(v))}
+          >
             <SelectTrigger className="h-10 w-44 border-sky-200 bg-white text-base font-medium">
               <SelectValue placeholder="筛选人员" />
             </SelectTrigger>
@@ -2098,7 +2138,10 @@ export default function SalesRecords() {
             />
             显示离职
           </label>
-          <Select value={filterSync} onValueChange={setFilterSync}>
+          <Select
+            value={filterSync}
+            onValueChange={(v) => startTransition(() => setFilterSync(v))}
+          >
             <SelectTrigger className="h-10 w-40 border-sky-200 bg-white text-base">
               <SelectValue placeholder="数据来源" />
             </SelectTrigger>
@@ -2108,7 +2151,10 @@ export default function SalesRecords() {
               <SelectItem value="manual">仅手动</SelectItem>
             </SelectContent>
           </Select>
-          <Select value={filterDomain} onValueChange={setFilterDomain}>
+          <Select
+            value={filterDomain}
+            onValueChange={(v) => startTransition(() => setFilterDomain(v))}
+          >
             <SelectTrigger className="h-10 w-44 border-sky-200 bg-white text-base">
               <SelectValue placeholder="业务域" />
             </SelectTrigger>
@@ -2121,7 +2167,10 @@ export default function SalesRecords() {
               ))}
             </SelectContent>
           </Select>
-          <Select value={filterProduct} onValueChange={setFilterProduct}>
+          <Select
+            value={filterProduct}
+            onValueChange={(v) => startTransition(() => setFilterProduct(v))}
+          >
             <SelectTrigger className="h-10 min-w-[11rem] max-w-[14rem] border-sky-200 bg-white text-base">
               <SelectValue placeholder="产品类型" />
             </SelectTrigger>
@@ -2137,7 +2186,9 @@ export default function SalesRecords() {
           <Select
             value={filterDuplicate}
             onValueChange={(v) =>
-              setFilterDuplicate(v as "all" | "duplicate" | "similar" | "unique")
+              startTransition(() =>
+                setFilterDuplicate(v as "all" | "duplicate" | "similar" | "unique"),
+              )
             }
           >
             <SelectTrigger className="h-10 w-44 border-sky-200 bg-white text-base">
@@ -2156,7 +2207,10 @@ export default function SalesRecords() {
               type="date"
               value={dateFrom}
               max={dateTo || undefined}
-              onChange={(e) => setDateFrom(e.target.value)}
+              onChange={(e) => {
+                const v = e.target.value;
+                startTransition(() => setDateFrom(v));
+              }}
               className="h-9 w-[150px] border-0 shadow-none text-base"
             />
             <span className="text-sm text-muted-foreground">至</span>
@@ -2164,7 +2218,10 @@ export default function SalesRecords() {
               type="date"
               value={dateTo}
               min={dateFrom || undefined}
-              onChange={(e) => setDateTo(e.target.value)}
+              onChange={(e) => {
+                const v = e.target.value;
+                startTransition(() => setDateTo(v));
+              }}
               className="h-9 w-[150px] border-0 shadow-none text-base"
             />
             {(dateFrom || dateTo) && (
@@ -2173,7 +2230,12 @@ export default function SalesRecords() {
                 variant="ghost"
                 size="sm"
                 className="h-9 px-3 text-sm"
-                onClick={() => { setDateFrom(""); setDateTo(""); }}
+                onClick={() => {
+                  startTransition(() => {
+                    setDateFrom("");
+                    setDateTo("");
+                  });
+                }}
               >
                 清除
               </Button>
@@ -2188,9 +2250,12 @@ export default function SalesRecords() {
               value={createdFrom}
               max={createdTo || undefined}
               onChange={(e) => {
-                setCreatedFrom(e.target.value);
-                setCreatedHourFrom("");
-                setCreatedHourTo("");
+                const v = e.target.value;
+                startTransition(() => {
+                  setCreatedFrom(v);
+                  setCreatedHourFrom("");
+                  setCreatedHourTo("");
+                });
               }}
               className="h-9 w-[150px] border-0 shadow-none text-base"
             />
@@ -2200,9 +2265,12 @@ export default function SalesRecords() {
               value={createdTo}
               min={createdFrom || undefined}
               onChange={(e) => {
-                setCreatedTo(e.target.value);
-                setCreatedHourFrom("");
-                setCreatedHourTo("");
+                const v = e.target.value;
+                startTransition(() => {
+                  setCreatedTo(v);
+                  setCreatedHourFrom("");
+                  setCreatedHourTo("");
+                });
               }}
               className="h-9 w-[150px] border-0 shadow-none text-base"
             />
@@ -2212,7 +2280,7 @@ export default function SalesRecords() {
                 variant="ghost"
                 size="sm"
                 className="h-9 px-3 text-sm"
-                onClick={clearCreatedFilters}
+                onClick={() => startTransition(() => clearCreatedFilters())}
               >
                 清除
               </Button>
@@ -2220,7 +2288,9 @@ export default function SalesRecords() {
           </div>
           <Select
             value={filterActivity}
-            onValueChange={(v: "all" | "with" | "without") => setFilterActivity(v)}
+            onValueChange={(v: "all" | "with" | "without") => {
+              startTransition(() => setFilterActivity(v));
+            }}
           >
             <SelectTrigger className="h-10 w-44 border-sky-200 bg-white text-base">
               <SelectValue placeholder="是否参加活动" />
@@ -2734,7 +2804,7 @@ export default function SalesRecords() {
                     </TableCell>
                     <TableCell className="px-3 py-3 text-right text-violet-600 font-medium whitespace-nowrap">
                       {(() => {
-                        const commission = getFilteredCommission(record);
+                        const commission = commissionById.get(record.id) || 0;
                         return commission > 0 ? formatCurrency(commission) : "-";
                       })()}
                     </TableCell>
