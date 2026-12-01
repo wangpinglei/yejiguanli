@@ -10,15 +10,55 @@ const DB_PATH = path.join(__dirname, "..", "data", "database.db");
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let db: any;
+/** 打开库文件是否成功；失败时进程仍监听端口，避免 pm2 崩溃重启拖垮整机 */
+let dbOpenFailed = false;
+let dbOpenError = "";
+/** 非关键清洗/回填失败只记日志，不退出进程 */
+const schemaStepWarnings: string[] = [];
+
+export function getDbOpenError(): string {
+  return dbOpenError;
+}
+
+export function getSchemaStepWarnings(): string[] {
+  return [...schemaStepWarnings];
+}
+
+function logSchemaStepError(step: string, err: unknown) {
+  const msg = err instanceof Error ? err.message : String(err);
+  const line = `${step}: ${msg}`;
+  schemaStepWarnings.push(line);
+  console.error(`[DB] 启动步骤失败（已跳过，不退出进程） ${line}`);
+}
+
+function runSchemaStep(step: string, fn: () => void) {
+  try {
+    fn();
+  } catch (err) {
+    logSchemaStepError(step, err);
+  }
+}
 
 export function getDb(): any {
+  if (dbOpenFailed) {
+    throw new Error(dbOpenError || "数据库未能打开");
+  }
   if (!db) {
-    // 超大 INTEGER（身份证/银行卡误存）默认读成 Number 会直接抛错；改为 BigInt 再在接口层转字符串
-    db = new DatabaseSync(DB_PATH, { readBigInts: true });
-    db.exec("PRAGMA journal_mode = WAL");
-    db.exec("PRAGMA foreign_keys = ON");
-    initSchema();
-    seedDefaultAdmin();
+    try {
+      // 超大 INTEGER（身份证/银行卡误存）默认读成 Number 会直接抛错；改为 BigInt 再在接口层转字符串
+      db = new DatabaseSync(DB_PATH, { readBigInts: true });
+      db.exec("PRAGMA journal_mode = WAL");
+      db.exec("PRAGMA foreign_keys = ON");
+    } catch (err) {
+      db = undefined;
+      dbOpenFailed = true;
+      dbOpenError = err instanceof Error ? err.message : String(err);
+      console.error("[DB] 打开数据库失败（进程继续运行）", dbOpenError);
+      throw new Error(dbOpenError);
+    }
+    // 建表失败也不杀进程：HTTP 仍监听，健康检查可报 degraded
+    runSchemaStep("initSchema", () => initSchema());
+    runSchemaStep("seedDefaultAdmin", () => seedDefaultAdmin());
   }
   return db;
 }
@@ -667,32 +707,31 @@ function initSchema() {
   ]);
 
   // 旧数据：从 id 中的时间戳回填录入时间（generateId = prefix_Date.now()_rand）
-  // 注意：node:sqlite 无 db.transaction，须用 BEGIN/COMMIT（勿在此调 runInTransaction，避免 getDb 递归语义混淆）
-  {
+  // 注意：node:sqlite 无 db.transaction，须用 BEGIN/COMMIT（勿在此调 runInTransaction）
+  runSchemaStep("backfillSalesCreatedAt", () => {
     const missing = db
       .prepare(
         `SELECT id FROM sales_records WHERE created_at IS NULL OR TRIM(created_at) = ''`,
       )
       .all() as Array<{ id: string }>;
-    if (missing.length > 0) {
-      const upd = db.prepare(`UPDATE sales_records SET created_at = ? WHERE id = ?`);
-      db.exec("BEGIN");
-      try {
-        for (const row of missing) {
-          const ca = createdAtFromSalesRecordId(row.id);
-          if (ca) upd.run(ca, row.id);
-        }
-        db.exec("COMMIT");
-      } catch (err) {
-        try {
-          db.exec("ROLLBACK");
-        } catch {
-          // ignore
-        }
-        throw err;
+    if (missing.length === 0) return;
+    const upd = db.prepare(`UPDATE sales_records SET created_at = ? WHERE id = ?`);
+    db.exec("BEGIN");
+    try {
+      for (const row of missing) {
+        const ca = createdAtFromSalesRecordId(row.id);
+        if (ca) upd.run(ca, row.id);
       }
+      db.exec("COMMIT");
+    } catch (err) {
+      try {
+        db.exec("ROLLBACK");
+      } catch {
+        // ignore
+      }
+      throw err;
     }
-  }
+  });
 
   ensureColumns("cost_records", [
     { name: "change_reason", ddl: "change_reason TEXT DEFAULT ''" },
@@ -743,35 +782,48 @@ function initSchema() {
     { name: "last_operated_at", ddl: "last_operated_at TEXT DEFAULT ''" },
   ]);
 
-  // 已废弃按产品确认结算，启动时清理旧表
-  db.exec("DROP TABLE IF EXISTS revenue_product_settlements");
-
-  // 尽早把身份证/银行卡等超大整数改成 TEXT，避免后续任意 SELECT * 崩溃
-  normalizeHrLongNumberColumnsAsText();
-
-  // 允许人事档案不关联人员管理（personnel_id 可空）
-  migrateHrProfilesNullablePersonnel();
-
-  // 表重建后可能丢掉操作人列，这里再补一次
-  ensureHrProfileOperatorColumns();
-
-  // 人员单位归属时间轴：存量补一段当前单位
-  ensurePersonnelUnitAssignments();
-  runUnitDataReconcile();
-  runSalesDataReconcile();
-
-  // 已废弃「单位整体业绩目标」（personnel_id 为空），仅保留个人目标
-  db.prepare("DELETE FROM performance_targets WHERE personnel_id IS NULL OR TRIM(personnel_id) = ''").run();
-
-  // 将误挂在销售单位上的 labor_company_id 迁移为独立签署公司字典
-  migrateLaborCompanyIdsFromSalesUnits();
-  // 迁移产生的「同名销售单位」签署公司会误导展示，清空后由人事重新维护真实签署公司
-  clearSalesUnitNamedLaborCompanies();
-  // 清理误当签署公司写入的「保洁/停薪留职/外聘」等非公司名
-  cleanupInvalidLaborCompanyNames();
-  // 清理人事导入曾自动创建的「人事挂靠」人员（人事档案一并删）；手动录入的人员管理数据保留
-  cleanupHrAffiliateAutoCreated();
-  ensureFinanceNoticeDefault();
+  // 以下为存量清洗/回填：单步失败只记日志，不阻断启动（避免 pm2 崩溃重启）
+  runSchemaStep("dropObsoleteRevenueProductSettlements", () => {
+    db.exec("DROP TABLE IF EXISTS revenue_product_settlements");
+  });
+  runSchemaStep("normalizeHrLongNumberColumnsAsText", () => {
+    normalizeHrLongNumberColumnsAsText();
+  });
+  runSchemaStep("migrateHrProfilesNullablePersonnel", () => {
+    migrateHrProfilesNullablePersonnel();
+  });
+  runSchemaStep("ensureHrProfileOperatorColumns", () => {
+    ensureHrProfileOperatorColumns();
+  });
+  runSchemaStep("ensurePersonnelUnitAssignments", () => {
+    ensurePersonnelUnitAssignments();
+  });
+  runSchemaStep("runUnitDataReconcile", () => {
+    runUnitDataReconcile();
+  });
+  runSchemaStep("runSalesDataReconcile", () => {
+    runSalesDataReconcile();
+  });
+  runSchemaStep("deleteEmptyPersonnelPerformanceTargets", () => {
+    db.prepare(
+      "DELETE FROM performance_targets WHERE personnel_id IS NULL OR TRIM(personnel_id) = ''",
+    ).run();
+  });
+  runSchemaStep("migrateLaborCompanyIdsFromSalesUnits", () => {
+    migrateLaborCompanyIdsFromSalesUnits();
+  });
+  runSchemaStep("clearSalesUnitNamedLaborCompanies", () => {
+    clearSalesUnitNamedLaborCompanies();
+  });
+  runSchemaStep("cleanupInvalidLaborCompanyNames", () => {
+    cleanupInvalidLaborCompanyNames();
+  });
+  runSchemaStep("cleanupHrAffiliateAutoCreated", () => {
+    cleanupHrAffiliateAutoCreated();
+  });
+  runSchemaStep("ensureFinanceNoticeDefault", () => {
+    ensureFinanceNoticeDefault();
+  });
 }
 
 function ensureFinanceNoticeDefault() {

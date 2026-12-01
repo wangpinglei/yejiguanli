@@ -12,6 +12,10 @@ module.exports = {
       interpreter: "python3",
       cwd: "/root/yejiguanli",
       autorestart: true,
+      max_restarts: 8,
+      min_uptime: "15s",
+      restart_delay: 4000,
+      exp_backoff_restart_delay: 2000,
       watch: false,
       env: {
         WEBHOOK_PORT: 9010,

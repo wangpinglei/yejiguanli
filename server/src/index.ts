@@ -1,7 +1,7 @@
 import express from "express";
 import cors from "cors";
 import path from "path";
-import { getDb } from "./db";
+import { getDb, getDbOpenError, getSchemaStepWarnings } from "./db";
 import authRoutes from "./routes/auth";
 import userRoutes from "./routes/users";
 import salesUnitRoutes from "./routes/salesUnits";
@@ -72,10 +72,22 @@ app.use("/api/migrate", migrateRoutes);
 
 // 健康检查与占位接口需在 /api 通配路由之前注册，避免被 extra 的鉴权中间件拦截
 app.get("/api/health", (_req, res) => {
+  const dbError = getDbOpenError();
+  const warnings = getSchemaStepWarnings();
+  if (dbError) {
+    return res.status(503).json({
+      status: "degraded",
+      timestamp: new Date().toISOString(),
+      bigintSafe: true,
+      dbError,
+      schemaWarnings: warnings,
+    });
+  }
   res.json({
-    status: "ok",
+    status: warnings.length ? "ok_with_warnings" : "ok",
     timestamp: new Date().toISOString(),
     bigintSafe: true,
+    schemaWarnings: warnings,
   });
 });
 
@@ -125,15 +137,41 @@ app.use((err: any, _req: express.Request, res: express.Response, _next: express.
 });
 
 // ===================== 启动 =====================
-getDb(); // 初始化数据库
-migrateFinanceNoticeTextColumn();
-startFinanceNoticeScheduler();
-
-app.listen(Number(PORT), "0.0.0.0", () => {
+// 先监听端口，再初始化数据库：迁移/清洗失败不得导致进程退出、pm2 无限重启。
+const server = app.listen(Number(PORT), "0.0.0.0", () => {
   console.log(`\n========================================`);
   console.log(`  业绩管理系统后端已启动`);
   console.log(`  API: http://localhost:${PORT}/api`);
   console.log(`  健康检查: http://localhost:${PORT}/api/health`);
   console.log(`  数据库: ${path.join(__dirname, "..", "data", "database.db")}`);
   console.log(`========================================\n`);
+});
+
+try {
+  getDb();
+} catch (err) {
+  console.error("[boot] 数据库打开失败，HTTP 仍保持监听", err);
+}
+
+try {
+  migrateFinanceNoticeTextColumn();
+} catch (err) {
+  console.error("[boot] 财务通知字段迁移失败（已跳过）", err);
+}
+
+try {
+  startFinanceNoticeScheduler();
+} catch (err) {
+  console.error("[boot] 财务通知定时任务启动失败（已跳过）", err);
+}
+
+function logUncaught(kind: string, err: unknown) {
+  console.error(`[${kind}] 已捕获，不退出进程`, err);
+}
+
+process.on("uncaughtException", (err) => logUncaught("uncaughtException", err));
+process.on("unhandledRejection", (err) => logUncaught("unhandledRejection", err));
+
+server.on("error", (err) => {
+  console.error("[boot] HTTP 监听失败", err);
 });
