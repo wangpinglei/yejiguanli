@@ -428,8 +428,8 @@ function upsertSyncedOrder(order: SyncOrderInput): {
       id, sales_unit_id, personnel_id, product_id, quantity, unit_price, total_amount, sale_date, remark,
       synced, external_order_id, customer_name, sales_unit_name, sales_person_name, product_name, synced_at,
       order_number, product_module, order_amount, order_type, activity_name, collaborators,
-      cost_deduction_override
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?)
+      cost_deduction_override, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?)
   `).run(
     id,
     recordUnitId || unitId,
@@ -452,6 +452,7 @@ function upsertSyncedOrder(order: SyncOrderInput): {
     order.activityName,
     collaboratorsToSave,
     costDeductionOverride,
+    new Date().toISOString(),
   )
   return { action: 'added', id }
 }

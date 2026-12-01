@@ -5,7 +5,7 @@ import { useAuth } from "@/context/AuthContext";
 import { usePermissions } from "@/hooks/usePermissions";
 import { ExpandableCellText } from "@/components/ExpandableCellText";
 import { PageHeader } from "@/components/PageHeader";
-import { formatCurrency, formatDate } from "@/lib/format";
+import { formatCurrency, formatDate, formatDateTime } from "@/lib/format";
 import {
   calcSalePersonCommissionPreview,
   calcSalePersonCommissionPreviewFromRecord,
@@ -495,6 +495,40 @@ function saleProductFilterLabel(
   return products.find((p) => p.id === key)?.name || key;
 }
 
+/** 录入/导入时间：优先接口字段，旧数据从 id 时间戳还原 */
+function resolveSalesRecordCreatedAt(
+  record: Pick<SalesRecord, "id" | "createdAt">,
+): string {
+  const raw = (record.createdAt || "").trim();
+  if (raw) return raw;
+  const m = /^sr_(\d{13})_/i.exec(record.id || "");
+  if (!m) return "";
+  const d = new Date(Number(m[1]));
+  return Number.isNaN(d.getTime()) ? "" : d.toISOString();
+}
+
+/** 比较用：归一成可 localeCompare 的本地时间串 */
+function createdAtCompareKey(isoOrText: string): string {
+  if (!isoOrText) return "";
+  const d = new Date(isoOrText);
+  if (Number.isNaN(d.getTime())) return isoOrText;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+function createdAtHourKey(isoOrText: string): string {
+  const key = createdAtCompareKey(isoOrText);
+  return key ? key.slice(0, 13) : ""; // YYYY-MM-DD HH
+}
+
+type ImportBatchChip = {
+  hourKey: string;
+  label: string;
+  count: number;
+  from: string;
+  to: string;
+};
+
 function readSalesRecordsQuery() {
   if (typeof window === "undefined") {
     return { unit: "all", person: "all", from: "", to: "", product: "all" };
@@ -534,6 +568,12 @@ export default function SalesRecords() {
   const [importDupFilter, setImportDupFilter] = useState<"all" | "duplicate" | "unique">("all");
   const [dateFrom, setDateFrom] = useState(initialQuery.from);
   const [dateTo, setDateTo] = useState(initialQuery.to);
+  /** 录入/导入日期筛选（按本地日，与列表「录入时间」一致） */
+  const [createdFrom, setCreatedFrom] = useState("");
+  const [createdTo, setCreatedTo] = useState("");
+  /** 精确到小时的批次筛选（点「近期导入批次」时写入） */
+  const [createdHourFrom, setCreatedHourFrom] = useState("");
+  const [createdHourTo, setCreatedHourTo] = useState("");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(50);
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -737,18 +777,28 @@ export default function SalesRecords() {
         const saleDate = normalizeSaleDate(s.saleDate);
         const matchFrom = !dateFrom || saleDate >= dateFrom;
         const matchTo = !dateTo || saleDate <= dateTo;
+        const createdKey = createdAtCompareKey(resolveSalesRecordCreatedAt(s));
+        const createdDay = createdKey.slice(0, 10);
+        const matchCreatedDay =
+          (!createdFrom || (createdDay && createdDay >= createdFrom))
+          && (!createdTo || (createdDay && createdDay <= createdTo));
+        const matchCreatedHour =
+          (!createdHourFrom || (createdKey && createdKey >= createdHourFrom))
+          && (!createdHourTo || (createdKey && createdKey <= createdHourTo));
         const actName = (s.activityName || "").trim();
         const hasActivity = !!actName && actName !== "无活动";
         const matchActivity =
           filterActivity === "all"
           || (filterActivity === "with" ? hasActivity : !hasActivity);
         return matchSearch && matchUnit && matchPerson && matchSync
-          && matchDomain && matchProduct && matchFrom && matchTo && matchActivity;
+          && matchDomain && matchProduct && matchFrom && matchTo
+          && matchCreatedDay && matchCreatedHour && matchActivity;
       })
       .sort(compareSaleDateDesc);
   }, [
     salesRecords, personnelById, productById, searchLower, filterUnit, filterPerson, filterSync,
-    filterDomain, filterProduct, filterActivity, dateFrom, dateTo, personnel,
+    filterDomain, filterProduct, filterActivity, dateFrom, dateTo,
+    createdFrom, createdTo, createdHourFrom, createdHourTo, personnel,
   ]);
 
   const duplicateCountInFilters = useMemo(
@@ -795,8 +845,35 @@ export default function SalesRecords() {
     setPage(1);
   }, [
     search, filterUnit, filterPerson, filterSync, filterDomain, filterProduct,
-    filterDuplicate, filterActivity, dateFrom, dateTo, pageSize,
+    filterDuplicate, filterActivity, dateFrom, dateTo,
+    createdFrom, createdTo, createdHourFrom, createdHourTo, pageSize,
   ]);
+
+  /** 手工/导入记录按「录入小时」汇总，便于点选整批删除 */
+  const recentImportBatches = useMemo((): ImportBatchChip[] => {
+    const counts = new Map<string, number>();
+    for (const s of salesRecords) {
+      if (s.synced) continue;
+      const hour = createdAtHourKey(resolveSalesRecordCreatedAt(s));
+      if (!hour) continue;
+      counts.set(hour, (counts.get(hour) || 0) + 1);
+    }
+    return Array.from(counts.entries())
+      .filter(([, count]) => count >= 20)
+      .sort((a, b) => b[0].localeCompare(a[0]))
+      .slice(0, 8)
+      .map(([hourKey, count]) => ({
+        hourKey,
+        label: `${hourKey}:00`,
+        count,
+        from: `${hourKey}:00:00`,
+        to: `${hourKey}:59:59`,
+      }));
+  }, [salesRecords]);
+
+  const hasCreatedFilter = Boolean(
+    createdFrom || createdTo || createdHourFrom || createdHourTo,
+  );
 
   const totalPages = Math.max(1, Math.ceil(filteredRecords.length / pageSize));
   const safePage = Math.min(page, totalPages);
@@ -1313,6 +1390,35 @@ export default function SalesRecords() {
     setSelectedIds(new Set(ids));
   }
 
+  /** 全选当前筛选结果（跨页），便于按录入批次批量删除 */
+  function handleSelectAllFiltered() {
+    const targets = filterDuplicate === "duplicate"
+      ? filteredRecords.filter((s) => duplicateExtraDeletableIdSet.has(s.id))
+      : filteredRecords;
+    if (targets.length === 0) {
+      alert("当前筛选没有可勾选的记录");
+      return;
+    }
+    setSelectedIds(new Set(targets.map((s) => s.id)));
+  }
+
+  function applyImportBatchFilter(batch: ImportBatchChip) {
+    setCreatedHourFrom(batch.from);
+    setCreatedHourTo(batch.to);
+    setCreatedFrom("");
+    setCreatedTo("");
+    setFilterSync("manual");
+    clearSelection();
+    setPage(1);
+  }
+
+  function clearCreatedFilters() {
+    setCreatedFrom("");
+    setCreatedTo("");
+    setCreatedHourFrom("");
+    setCreatedHourTo("");
+  }
+
   // 批量删除（含同步订单；重复筛选下每组仍保留 1 笔）
   const handleBatchDelete = async () => {
     try {
@@ -1826,10 +1932,24 @@ export default function SalesRecords() {
                 </Button>
               ))}
             </div>
-            {canEditSales && !isReadOnly && selectedIds.size > 0 && (
-              <Button variant="destructive" onClick={() => setBatchDeleteOpen(true)}>
-                <Trash2 className="mr-2 h-4 w-4" />批量删除 ({selectedIds.size})
+            {canEditSales && !isReadOnly && filteredRecords.length > 0 && (
+              <Button
+                variant="outline"
+                onClick={handleSelectAllFiltered}
+                title="勾选当前筛选下的全部记录（含其他页）"
+              >
+                全选筛选结果 ({filteredRecords.length})
               </Button>
+            )}
+            {canEditSales && !isReadOnly && selectedIds.size > 0 && (
+              <>
+                <Button variant="ghost" onClick={clearSelection}>
+                  取消选择
+                </Button>
+                <Button variant="destructive" onClick={() => setBatchDeleteOpen(true)}>
+                  <Trash2 className="mr-2 h-4 w-4" />批量删除 ({selectedIds.size})
+                </Button>
+              </>
             )}
             <Button
               variant="outline"
@@ -2059,6 +2179,45 @@ export default function SalesRecords() {
               </Button>
             )}
           </div>
+          <div className="flex items-center gap-1.5 rounded-md border border-violet-200 bg-white px-2 py-0.5">
+            <span className="text-sm font-medium text-violet-900 whitespace-nowrap" title="手动录入或批量导入写入系统的时间">
+              录入时间
+            </span>
+            <Input
+              type="date"
+              value={createdFrom}
+              max={createdTo || undefined}
+              onChange={(e) => {
+                setCreatedFrom(e.target.value);
+                setCreatedHourFrom("");
+                setCreatedHourTo("");
+              }}
+              className="h-9 w-[150px] border-0 shadow-none text-base"
+            />
+            <span className="text-sm text-muted-foreground">至</span>
+            <Input
+              type="date"
+              value={createdTo}
+              min={createdFrom || undefined}
+              onChange={(e) => {
+                setCreatedTo(e.target.value);
+                setCreatedHourFrom("");
+                setCreatedHourTo("");
+              }}
+              className="h-9 w-[150px] border-0 shadow-none text-base"
+            />
+            {hasCreatedFilter && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-9 px-3 text-sm"
+                onClick={clearCreatedFilters}
+              >
+                清除
+              </Button>
+            )}
+          </div>
           <Select
             value={filterActivity}
             onValueChange={(v: "all" | "with" | "without") => setFilterActivity(v)}
@@ -2127,6 +2286,76 @@ export default function SalesRecords() {
             </Button>
           </div>
         </div>
+        {recentImportBatches.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 border-t border-sky-100 pt-2">
+            <span className="text-sm font-medium text-violet-900 whitespace-nowrap">
+              近期导入批次
+            </span>
+            <span className="text-xs text-muted-foreground">
+              按录入小时汇总（≥20 笔），点选后可「全选筛选结果」再批量删除
+            </span>
+            {recentImportBatches.map((batch) => {
+              const active =
+                createdHourFrom === batch.from && createdHourTo === batch.to;
+              return (
+                <Button
+                  key={batch.hourKey}
+                  type="button"
+                  size="sm"
+                  variant={active ? "default" : "outline"}
+                  className={
+                    active
+                      ? "h-8 rounded-full bg-violet-600 hover:bg-violet-700 text-white text-sm"
+                      : "h-8 rounded-full border-violet-200 bg-violet-50 text-violet-900 hover:bg-violet-100 text-sm"
+                  }
+                  onClick={() => {
+                    if (active) clearCreatedFilters();
+                    else applyImportBatchFilter(batch);
+                  }}
+                  title={`${batch.label} 录入的 ${batch.count} 笔手工/导入单`}
+                >
+                  {batch.label} · {batch.count} 笔
+                </Button>
+              );
+            })}
+          </div>
+        )}
+        {hasCreatedFilter && (
+          <div className="flex flex-wrap items-center gap-2 rounded-md border border-violet-200 bg-violet-50/70 px-3 py-2 text-sm text-violet-950">
+            <Badge className="bg-violet-100 text-violet-800">录入时间筛选中</Badge>
+            <span>
+              当前 {filteredRecords.length} 笔
+              {createdHourFrom
+                ? `（${createdHourFrom.slice(0, 16)} ~ ${createdHourTo.slice(11, 16)}）`
+                : createdFrom || createdTo
+                  ? `（${createdFrom || "…"} 至 ${createdTo || "…"}）`
+                  : ""}
+            </span>
+            {canEditSales && !isReadOnly && filteredRecords.length > 0 && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-8 border-violet-300"
+                onClick={handleSelectAllFiltered}
+              >
+                全选这批 ({filteredRecords.length})
+              </Button>
+            )}
+            {canEditSales && !isReadOnly && selectedIds.size > 0 && (
+              <Button
+                type="button"
+                size="sm"
+                variant="destructive"
+                className="h-8"
+                onClick={() => setBatchDeleteOpen(true)}
+              >
+                <Trash2 className="mr-1 h-3.5 w-3.5" />
+                批量删除 ({selectedIds.size})
+              </Button>
+            )}
+          </div>
+        )}
       </div>
 
       {filterDuplicate === "similar" && (
@@ -2196,7 +2425,7 @@ export default function SalesRecords() {
 
       <Card ref={tableCardRef}>
         <CardContent className="p-0">
-          <Table className="min-w-[1920px] table-fixed text-base [&_th]:text-base [&_td]:overflow-hidden [&_th]:text-base [&_td]:text-base">
+          <Table className="min-w-[2080px] table-fixed text-base [&_th]:text-base [&_td]:overflow-hidden [&_th]:text-base [&_td]:text-base">
               <TableHeader>
                 <TableRow>
                   <TableHead className="h-14 w-14 px-3 text-center text-base">
@@ -2240,6 +2469,12 @@ export default function SalesRecords() {
                   </TableHead>
                   <TableHead className="h-14 min-w-[7rem] px-3 text-right text-base">提成预估</TableHead>
                   <TableHead className="h-14 min-w-[6rem] px-3 text-base">来源</TableHead>
+                  <TableHead
+                    className="h-14 min-w-[9.5rem] px-3 text-base"
+                    title="手动录入或批量导入写入系统的时间；同步单为入库时间"
+                  >
+                    录入时间
+                  </TableHead>
                   <TableHead
                     className={`h-14 min-w-[220px] px-3 text-right text-base bg-background ${SALE_STICKY_OPS}`}
                   >
@@ -2507,6 +2742,12 @@ export default function SalesRecords() {
                         )}
                       </div>
                     </TableCell>
+                    <TableCell className="px-3 py-3 text-sm text-muted-foreground whitespace-nowrap">
+                      {(() => {
+                        const ca = resolveSalesRecordCreatedAt(record);
+                        return ca ? formatDateTime(ca) : "—";
+                      })()}
+                    </TableCell>
                     <TableCell className={`px-3 py-4 text-right ${SALE_STICKY_OPS} ${rowTone}`}>
                       {canEditSales && !isReadOnly ? (
                         <div className="flex justify-end gap-2 flex-wrap">
@@ -2552,7 +2793,7 @@ export default function SalesRecords() {
                 })}
                 {filteredRecords.length === 0 && (
                   <TableRow>
-                    <TableCell colSpan={13} className="text-center py-12 text-muted-foreground">
+                    <TableCell colSpan={14} className="text-center py-12 text-muted-foreground">
                       暂无数据
                     </TableCell>
                   </TableRow>

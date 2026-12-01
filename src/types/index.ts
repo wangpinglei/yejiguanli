@@ -398,6 +398,8 @@ export interface SalesRecord {
   salesPersonName?: string; // 销售人员姓名（同步时可能未匹配到人员ID）
   productName?: string; // 产品名称（同步时可能未匹配到产品ID）
   syncedAt?: string; // 同步时间
+  /** 录入/批量导入时间（ISO）；旧数据可由 id 时间戳还原 */
+  createdAt?: string;
   // 批量导入扩展字段
   orderNumber?: string; // 订单编号
   productModule?: string; // 产品模块

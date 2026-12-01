@@ -662,7 +662,28 @@ function initSchema() {
     { name: "activity_override", ddl: "activity_override INTEGER DEFAULT 0" },
     // NULL = 按产品自动扣成本；有值（含 0）= 手工覆盖本单成本扣除
     { name: "cost_deduction_override", ddl: "cost_deduction_override REAL" },
+    // 录入/导入时间；空串避免 ALTER 时把旧行全填成「迁移瞬间」
+    { name: "created_at", ddl: "created_at TEXT DEFAULT ''" },
   ]);
+
+  // 旧数据：从 id 中的时间戳回填录入时间（generateId = prefix_Date.now()_rand）
+  {
+    const missing = db
+      .prepare(
+        `SELECT id FROM sales_records WHERE created_at IS NULL OR TRIM(created_at) = ''`,
+      )
+      .all() as Array<{ id: string }>;
+    if (missing.length > 0) {
+      const upd = db.prepare(`UPDATE sales_records SET created_at = ? WHERE id = ?`);
+      const tx = db.transaction((rows: Array<{ id: string }>) => {
+        for (const row of rows) {
+          const ca = createdAtFromSalesRecordId(row.id);
+          if (ca) upd.run(ca, row.id);
+        }
+      });
+      tx(missing);
+    }
+  }
 
   ensureColumns("cost_records", [
     { name: "change_reason", ddl: "change_reason TEXT DEFAULT ''" },
@@ -2502,8 +2523,23 @@ function parseSalesCollaborators(row: any) {
   };
 }
 
+/** 从销售记录 id（sr_<ms>_<rand>）还原录入时间 */
+export function createdAtFromSalesRecordId(id: string): string {
+  const m = /^sr_(\d{13})_/i.exec(String(id || ""));
+  if (!m) return "";
+  const ts = Number(m[1]);
+  if (!Number.isFinite(ts) || ts < 1e12) return "";
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toISOString();
+}
+
 export function rowToSalesRecord(row: any) {
   const { collaborators, shareMode } = parseSalesCollaborators(row);
+  const createdAt =
+    (row.created_at && String(row.created_at).trim())
+    || createdAtFromSalesRecordId(row.id)
+    || undefined;
   return {
     id: row.id,
     salesUnitId: row.sales_unit_id || "",
@@ -2523,6 +2559,7 @@ export function rowToSalesRecord(row: any) {
     salesPersonName: row.sales_person_name || undefined,
     productName: row.product_name || undefined,
     syncedAt: row.synced_at || undefined,
+    createdAt,
     orderNumber: row.order_number || undefined,
     productModule: row.product_module || undefined,
     orderAmount: row.order_amount || undefined,

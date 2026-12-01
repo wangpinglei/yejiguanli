@@ -113,8 +113,8 @@ router.post("/", (req, res) => {
         `INSERT INTO sales_records (
           id, sales_unit_id, personnel_id, product_id, quantity, unit_price, total_amount, sale_date, remark,
           synced, external_order_id, customer_name, sales_unit_name, sales_person_name, product_name, synced_at,
-          order_number, product_module, order_amount, order_type, activity_name, collaborators
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          order_number, product_module, order_amount, order_type, activity_name, collaborators, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           sr.id, sr.salesUnitId || "", sr.personnelId || "", sr.productId || "", sr.quantity || 1,
           sr.unitPrice || 0, sr.totalAmount || 0, sr.saleDate, sr.remark || "",
@@ -122,6 +122,7 @@ router.post("/", (req, res) => {
           sr.salesPersonName || "", sr.productName || "", sr.syncedAt || null,
           sr.orderNumber || "", sr.productModule || "", sr.orderAmount || 0, sr.orderType || "", sr.activityName || "",
           sr.collaborators ? JSON.stringify(sr.collaborators) : "",
+          sr.createdAt || "",
         ],
         `UPDATE sales_records SET sales_unit_id=?, personnel_id=?, product_id=?, quantity=?, unit_price=?, total_amount=?, sale_date=?, remark=?,
           synced=?, external_order_id=?, customer_name=?, sales_unit_name=?, sales_person_name=?, product_name=?, synced_at=?,
