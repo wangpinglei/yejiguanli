@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 
 import { Calculator, CheckSquare, FileSpreadsheet, Pencil, Save } from 'lucide-react'
 
@@ -99,6 +99,11 @@ import {
   isPersonnelOnDutyInMonth,
 } from '@/lib/salary'
 import { personBelongsToUnitInMonth } from '@/lib/unitAssignment'
+import {
+  buildCommissionDetailPath,
+  scrollToPayrollMonthTable,
+  type PayrollLocationState,
+} from '@/lib/payrollNav'
 
 /** 工资表金额统一展示两位小数 */
 function money(amount: number): string {
@@ -254,6 +259,8 @@ export default function Payroll() {
   const canWriteSalaryCost =
     canEdit('payroll') || canEditCost || canEdit('profit_analysis')
   const [writingSalaryCost, setWritingSalaryCost] = useState(false)
+  const location = useLocation()
+  const navigate = useNavigate()
 
   function ensureCanAdjustPayrollArchive(actionLabel: string): boolean {
     if (canAdjustPayrollArchive) return true
@@ -319,6 +326,30 @@ export default function Payroll() {
     () => (filterUnitId ? scoreRulesByUnit[filterUnitId] || [] : []),
     [filterUnitId, scoreRulesByUnit],
   )
+
+  const payrollLinkState = useMemo(
+    (): PayrollLocationState => ({
+      payrollResume: {
+        yearMonth,
+        filterUnitId,
+        calcPhase,
+        entryMode,
+      },
+    }),
+    [yearMonth, filterUnitId, calcPhase, entryMode],
+  )
+
+  /** 从提成明细等返回：恢复工资表步骤（非多层退回，只恢复离开前那一屏） */
+  useEffect(() => {
+    const resume = (location.state as PayrollLocationState | null)?.payrollResume
+    if (!resume) return
+    setYearMonth(resume.yearMonth)
+    if (resume.filterUnitId) setFilterUnitId(resume.filterUnitId)
+    setCalcPhase(resume.calcPhase)
+    setEntryMode(resume.entryMode)
+    scrollToPayrollMonthTable()
+    navigate('/payroll', { replace: true, state: null })
+  }, [location.state, navigate])
 
   // 筛选下拉仅含上方已选单位；默认第一个，不提供「全部」
   useEffect(() => {
@@ -1528,7 +1559,12 @@ export default function Payroll() {
                           }
                         >
                           <Link
-                            to={`/payroll/commission-detail?personnelId=${encodeURIComponent(row.personnelId)}&unitId=${encodeURIComponent(row.unitId)}&yearMonth=${encodeURIComponent(yearMonth)}`}
+                            to={buildCommissionDetailPath({
+                              personnelId: row.personnelId,
+                              unitId: row.unitId,
+                              yearMonth,
+                            })}
+                            state={payrollLinkState}
                             className="font-medium text-violet-700 underline-offset-2 hover:underline"
                             title="查看个人业绩提成明细（订单金额 / 比例 / 提成）"
                           >
@@ -1579,7 +1615,12 @@ export default function Payroll() {
                           <TableCell className="bg-violet-50/40">
                             <Button asChild variant="outline" size="sm" className="h-7 px-2 text-xs">
                               <Link
-                                to={`/payroll/commission-detail?personnelId=${encodeURIComponent(row.personnelId)}&unitId=${encodeURIComponent(row.unitId)}&yearMonth=${encodeURIComponent(yearMonth)}`}
+                                to={buildCommissionDetailPath({
+                                  personnelId: row.personnelId,
+                                  unitId: row.unitId,
+                                  yearMonth,
+                                })}
+                                state={payrollLinkState}
                                 title="按销售记录逐单核对与调整提成"
                               >
                                 查看明细

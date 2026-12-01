@@ -1,4 +1,5 @@
 import { useState, useMemo, useRef, useEffect, useDeferredValue } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import * as XLSX from "xlsx";
 import { useData } from "@/context/DataContext";
 import { useAuth } from "@/context/AuthContext";
@@ -54,6 +55,7 @@ import {
   type SaleRecordGroupMeta,
 } from "@/lib/salesDuplicate";
 import { salesRecordsApi, syncOrdersApi } from "@/lib/api";
+import type { SalesRecordsLocationState } from "@/lib/payrollNav";
 import { SyncOrderFailuresDialog } from "@/components/SyncOrderFailuresDialog";
 import {
   buildSalesReconcileExportRows,
@@ -64,6 +66,7 @@ import type { SalesRecord } from "@/types";
 import {
   Plus, Search, Pencil, Trash2, RefreshCw, CloudDownload, Upload, FileSpreadsheet,
   CheckCircle2, AlertCircle, ChevronLeft, ChevronRight, Users, ZoomIn, Download,
+  ArrowLeft,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -550,6 +553,9 @@ export default function SalesRecords() {
   } = useData();
   const { user } = useAuth();
   const { visibleSalesUnits: salesUnits, visiblePersonnel: personnel, visibleSalesRecords: salesRecords, canEditSales, isReadOnly } = usePermissions();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const returnTo = (location.state as SalesRecordsLocationState | null)?.returnTo;
   const initialQuery = readSalesRecordsQuery();
   const [search, setSearch] = useState("");
   const [filterUnit, setFilterUnit] = useState(initialQuery.unit);
@@ -1912,6 +1918,19 @@ export default function SalesRecords() {
 
   return (
     <div>
+      {returnTo && (
+        <div className="mb-3">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => navigate(returnTo.to, { state: returnTo.state })}
+          >
+            <ArrowLeft className="mr-1.5 h-3.5 w-3.5" />
+            {returnTo.label || "返回上一层"}
+          </Button>
+        </div>
+      )}
       <PageHeader
         title="销售记录管理"
         description="记录每笔销售：销售人员、销售产品、销售时间与金额（支持生态圈订单同步）"

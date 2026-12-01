@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { ArrowLeft, CloudUpload, ExternalLink, Save } from 'lucide-react'
 
 import { PageHeader } from '@/components/PageHeader'
@@ -30,6 +30,10 @@ import {
   buildPayrollCommissionDetail,
   buildSalesRecordsCheckHref,
 } from '@/lib/payrollCommissionDetail'
+import {
+  type PayrollLocationState,
+  type SalesRecordsLocationState,
+} from '@/lib/payrollNav'
 import MCommissionOrderAdjCell from '@/pages/Payroll/components/m-commission-order-adj-cell'
 
 /**
@@ -38,6 +42,7 @@ import MCommissionOrderAdjCell from '@/pages/Payroll/components/m-commission-ord
  */
 export default function PayrollCommissionDetail() {
   const [params] = useSearchParams()
+  const location = useLocation()
   const navigate = useNavigate()
   const {
     products,
@@ -144,7 +149,30 @@ export default function PayrollCommissionDetail() {
     ? buildSalesRecordsCheckHref({ personnelId, unitId, yearMonth })
     : '/sales-records'
 
-  const backHref = '/payroll'
+  const payrollResume = (location.state as PayrollLocationState | null)?.payrollResume
+
+  function handleBack() {
+    if (payrollResume) {
+      navigate('/payroll', { state: { payrollResume } })
+      return
+    }
+    if (window.history.length > 1) {
+      navigate(-1)
+      return
+    }
+    navigate('/payroll')
+  }
+
+  const salesNavState = useMemo((): SalesRecordsLocationState => {
+    const q = location.search
+    return {
+      returnTo: {
+        to: `${location.pathname}${q}`,
+        label: '返回上一层',
+        state: location.state,
+      },
+    }
+  }, [location.pathname, location.search, location.state])
 
   function handleSaveAdj(saleId: string, next: CommissionOrderAdj | null) {
     saveCommissionOrderAdj(yearMonth, personnelId, unitId, saleId, next)
@@ -236,9 +264,9 @@ export default function PayrollCommissionDetail() {
     return (
       <div className="space-y-4">
         <PageHeader title="业绩提成明细" description="缺少人员、单位或月份参数" />
-        <Button variant="outline" onClick={() => navigate(backHref)}>
+        <Button variant="outline" onClick={handleBack}>
           <ArrowLeft className="mr-1.5 h-4 w-4" />
-          返回工资核算
+          返回上一层
         </Button>
       </div>
     )
@@ -248,9 +276,9 @@ export default function PayrollCommissionDetail() {
     return (
       <div className="space-y-4">
         <PageHeader title="业绩提成明细" description="未找到对应人员" />
-        <Button variant="outline" onClick={() => navigate(backHref)}>
+        <Button variant="outline" onClick={handleBack}>
           <ArrowLeft className="mr-1.5 h-4 w-4" />
-          返回工资核算
+          返回上一层
         </Button>
       </div>
     )
@@ -267,14 +295,12 @@ export default function PayrollCommissionDetail() {
       />
 
       <div className="flex flex-wrap items-center gap-2">
-        <Button variant="outline" size="sm" asChild>
-          <Link to={backHref}>
-            <ArrowLeft className="mr-1.5 h-3.5 w-3.5" />
-            返回工资核算
-          </Link>
+        <Button variant="outline" size="sm" type="button" onClick={handleBack}>
+          <ArrowLeft className="mr-1.5 h-3.5 w-3.5" />
+          返回上一层
         </Button>
         <Button variant="outline" size="sm" asChild>
-          <Link to={salesHref}>
+          <Link to={salesHref} state={salesNavState}>
             <ExternalLink className="mr-1.5 h-3.5 w-3.5" />
             打开销售记录核对
           </Link>
