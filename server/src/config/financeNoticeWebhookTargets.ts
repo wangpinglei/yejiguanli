@@ -12,9 +12,7 @@ export interface FinanceNoticeWebhookTarget {
 }
 
 /** 钉钉机器人停用等：暂不推送，webhook 保留；恢复后从此数组移除单位名即可 */
-export const FINANCE_NOTICE_PUSH_PAUSED_UNIT_NAMES: readonly string[] = [
-  "济南分仓",
-];
+export const FINANCE_NOTICE_PUSH_PAUSED_UNIT_NAMES: readonly string[] = [];
 
 export function isFinanceNoticePushPaused(unitName: string): boolean {
   return FINANCE_NOTICE_PUSH_PAUSED_UNIT_NAMES.includes(unitName.trim());
