@@ -121,10 +121,24 @@ export default function MBusinessDomainSection({
   const [pickedProductIds, setPickedProductIds] = useState<string[]>([])
   const [createMainOpen, setCreateMainOpen] = useState(false)
   const [expandedDomainNodes, setExpandedDomainNodes] = useState<Set<string>>(new Set())
+  const [expandedProductLineKeys, setExpandedProductLineKeys] = useState<Set<string>>(new Set())
   const [mainDomain, setMainDomain] = useState('')
   const [mainDomainOrigin, setMainDomainOrigin] = useState('')
   const [secondaryDraft, setSecondaryDraft] = useState<string[]>([])
   const [newProductLine, setNewProductLine] = useState('')
+
+  function toggleProductLineProducts(key: string) {
+    setExpandedProductLineKeys((prev) => {
+      const next = new Set(prev)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return next
+    })
+  }
+
+  function productsOfDomain(key: string) {
+    return products.filter((p) => getProductDomainKey(p) === key)
+  }
 
   const isDomainSelectionControlled = selectedDomainKeysProp !== undefined
   const selectedDomainKeys = isDomainSelectionControlled
@@ -543,7 +557,7 @@ export default function MBusinessDomainSection({
             业务域分类与汇总
           </h3>
           <p className="text-xs text-muted-foreground mt-1 leading-relaxed">
-            结构：业务域 → 产品线 → 产品。产品来自销售订单；产品线在「创建业务域」里填写添加，再把产品归到对应产品线。
+            结构：业务域 → 产品线 → 产品。点开业务域看产品线，再点产品线名称或产品数可查看具体产品。
           </p>
         </div>
         {canEdit && (
@@ -842,7 +856,7 @@ export default function MBusinessDomainSection({
               </TableRow>
             </TableHeader>
             <TableBody>
-              {visibleTableRows.map(({ summary, depth }) => {
+              {visibleTableRows.flatMap(({ summary, depth }) => {
                 const nodeOpen = expandedDomainNodes.has(summary.name)
                 const children = domainHierarchy[summary.name] || []
                 const hasKids = children.length > 0
@@ -851,7 +865,10 @@ export default function MBusinessDomainSection({
                 const checked = selectedDomainKeys.includes(summary.key)
                 const parentName = childToParent.get(summary.name)
                 const levelLabel = depth === 0 ? '业务域' : '产品线'
-                return (
+                const lineProducts = depth === 1 ? productsOfDomain(summary.key) : []
+                const productsOpen = expandedProductLineKeys.has(summary.key)
+                const canOpenProducts = depth === 1 && lineProducts.length > 0
+                const out = [
                   <TableRow
                     key={row.key}
                     className={checked ? 'bg-teal-50/50' : undefined}
@@ -884,11 +901,35 @@ export default function MBusinessDomainSection({
                               ? <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
                               : <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" />}
                           </button>
+                        ) : canOpenProducts ? (
+                          <button
+                            type="button"
+                            className="rounded p-0.5 hover:bg-muted"
+                            aria-label={productsOpen ? '收起产品' : '展开产品'}
+                            onClick={() => toggleProductLineProducts(summary.key)}
+                          >
+                            {productsOpen
+                              ? <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
+                              : <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" />}
+                          </button>
                         ) : depth > 0 ? (
                           <CornerDownRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                         ) : null}
                         {row.key === UNCATEGORIZED ? (
                           <span className="text-muted-foreground">{row.name}</span>
+                        ) : canOpenProducts ? (
+                          <button
+                            type="button"
+                            className="rounded"
+                            onClick={() => toggleProductLineProducts(summary.key)}
+                          >
+                            <Badge
+                              variant="secondary"
+                              className="bg-slate-100 text-slate-800 hover:bg-slate-200"
+                            >
+                              {row.name}
+                            </Badge>
+                          </button>
                         ) : (
                           <Badge
                             variant="secondary"
@@ -911,9 +952,26 @@ export default function MBusinessDomainSection({
                             含 {children.length} 条产品线
                           </span>
                         )}
+                        {canOpenProducts && (
+                          <span className="text-[11px] text-muted-foreground">
+                            {productsOpen ? '点击收起产品' : '点击查看产品'}
+                          </span>
+                        )}
                       </div>
                     </TableCell>
-                    <TableCell className="text-right">{row.productCount}</TableCell>
+                    <TableCell className="text-right">
+                      {canOpenProducts ? (
+                        <button
+                          type="button"
+                          className="font-medium text-teal-700 underline-offset-2 hover:underline"
+                          onClick={() => toggleProductLineProducts(summary.key)}
+                        >
+                          {row.productCount}
+                        </button>
+                      ) : (
+                        row.productCount
+                      )}
+                    </TableCell>
                     <TableCell className="text-right">
                       {row.salesAmount > 0 ? formatCurrency(row.salesAmount) : '-'}
                     </TableCell>
@@ -922,8 +980,40 @@ export default function MBusinessDomainSection({
                         ? formatCurrency(row.settlementIncome)
                         : '-'}
                     </TableCell>
-                  </TableRow>
-                )
+                  </TableRow>,
+                ]
+                if (canOpenProducts && productsOpen) {
+                  for (const product of lineProducts) {
+                    const metric = productMetricMap.get(product.id)
+                    out.push(
+                      <TableRow key={`${summary.key}::${product.id}`} className="bg-slate-50/70">
+                        <TableCell />
+                        <TableCell>
+                          <div
+                            className="flex items-center gap-2 text-sm font-normal text-foreground"
+                            style={{ paddingLeft: '2.5rem' }}
+                          >
+                            <CornerDownRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                            <span>{product.name}</span>
+                            <span className="text-[11px] text-muted-foreground">产品</span>
+                          </div>
+                        </TableCell>
+                        <TableCell className="text-right text-muted-foreground">1</TableCell>
+                        <TableCell className="text-right">
+                          {(metric?.salesAmount || 0) > 0
+                            ? formatCurrency(metric!.salesAmount)
+                            : '-'}
+                        </TableCell>
+                        <TableCell className="text-right text-cyan-700">
+                          {(metric?.settlementIncome || 0) > 0
+                            ? formatCurrency(metric!.settlementIncome)
+                            : '-'}
+                        </TableCell>
+                      </TableRow>,
+                    )
+                  }
+                }
+                return out
               })}
               {summaries.length === 0 && (
                 <TableRow>

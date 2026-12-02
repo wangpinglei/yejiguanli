@@ -107,13 +107,16 @@ export default function ProductSettlement() {
   const [editKey, setEditKey] = useState<{ productId: string; unitId: string } | null>(null);
   const [settleForm, setSettleForm] = useState({ ...EMPTY_SETTLE_FORM });
 
-  // ---- 批量结算：null=关闭；'all'=所选业务域产品；string=单个产品 id ----
+  // ---- 批量结算：null=关闭；'all'=所选；'product:'+id=单产品；'line:'+key=产品线 ----
   const [batchSettleTarget, setBatchSettleTarget] = useState<string | "all" | null>(null);
+  const [batchSettleIds, setBatchSettleIds] = useState<string[]>([]);
+  const [batchSettleLabel, setBatchSettleLabel] = useState("");
   const [batchSaving, setBatchSaving] = useState(false);
 
   // ---- 折叠：默认全部收起，点击再展开 ----
   const [expandedSettleProductIds, setExpandedSettleProductIds] = useState<Set<string>>(new Set());
   const [expandedDisplayMains, setExpandedDisplayMains] = useState<Set<string>>(new Set());
+  const [expandedDisplayLines, setExpandedDisplayLines] = useState<Set<string>>(new Set());
   const [selectedDomainKeys, setSelectedDomainKeys] = useState<string[]>([]);
   const [domainHierarchy, setDomainHierarchy] = useState<BusinessDomainHierarchy>(
     () => loadBusinessDomainHierarchy(),
@@ -131,8 +134,8 @@ export default function ProductSettlement() {
   const [settleConfigExpanded, setSettleConfigExpanded] = useState(true);
   /** 配置缺口速查：未设结算（个人提成缺口改在「人员管理」） */
   const [configGapFilter, setConfigGapFilter] = useState<'all' | 'noSettle'>('all');
-  /** 结算列表视角：按单位（默认）| 按产品 */
-  const [settleViewMode, setSettleViewMode] = useState<'unit' | 'product'>('unit');
+  /** 结算列表视角：按产品（默认）| 按单位 */
+  const [settleViewMode, setSettleViewMode] = useState<'unit' | 'product'>('product');
   const [mergeOpen, setMergeOpen] = useState(false);
   const [ignoredSimilarKeys, setIgnoredSimilarKeys] = useState(
     () => loadIgnoredSimilarGroupKeys(),
@@ -313,17 +316,27 @@ export default function ProductSettlement() {
     setEditKey(null);
   };
 
-  const openBatchSettle = (target: string | "all") => {
+  const openBatchSettle = (
+    target: string | "all",
+    opts?: { productIds?: string[]; label?: string },
+  ) => {
     const productIds =
       target === "all"
         ? settleConfigProducts.map((p) => p.id)
-        : [target];
+        : (opts?.productIds?.length ? opts.productIds : [target]);
     const productIdSet = new Set(productIds);
     const unitIdSet = new Set(units.map((u) => u.id));
     const existing = upsList.filter(
       (x) => productIdSet.has(x.productId) && unitIdSet.has(x.salesUnitId),
     );
     setSettleForm(buildBatchSettleForm(existing));
+    setBatchSettleIds(productIds);
+    setBatchSettleLabel(
+      opts?.label
+        || (target === "all"
+          ? "所选业务域产品"
+          : (products.find((p) => p.id === target)?.name || "产品")),
+    );
     setBatchSettleTarget(target);
   };
 
@@ -332,7 +345,7 @@ export default function ProductSettlement() {
     const productIds =
       batchSettleTarget === "all"
         ? settleConfigProducts.map((p) => p.id)
-        : [batchSettleTarget];
+        : (batchSettleIds.length > 0 ? batchSettleIds : [batchSettleTarget]);
     if (productIds.length === 0 || units.length === 0) {
       alert("没有可配置的产品或销售单位");
       return;
@@ -602,7 +615,7 @@ export default function ProductSettlement() {
         expandedDomainKeys={expandedDomainKeys}
       />
 
-      {/* ==================== 结算配置：按单位（默认）/ 按产品 ==================== */}
+      {/* ==================== 结算配置：按产品（默认）/ 按单位 ==================== */}
       <div className="mb-8 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <button
@@ -809,7 +822,7 @@ export default function ProductSettlement() {
                           openBatchSettle(product.id);
                         }}
                       >
-                        <Layers className="mr-1.5 h-3.5 w-3.5" />批量设置全部单位</Button>
+                        <Layers className="mr-1.5 h-3.5 w-3.5" />批量设置结算</Button>
                     )}
                   </div>
                   {isExpanded && (
@@ -934,27 +947,55 @@ export default function ProductSettlement() {
                   : <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />}
                 <span className="font-medium">{mainGroup.name}</span>
                 <Badge variant="secondary">{mainCount}</Badge>
-                {mainGroup.hasChildren && !mainOpen && (
-                  <span className="text-xs text-muted-foreground">点击查看产品线与产品</span>
+                {!mainOpen && (
+                  <span className="text-xs text-muted-foreground">点击查看产品线</span>
                 )}
               </button>
-              {mainOpen && mainGroup.sections.map((section) => (
+              {mainOpen && mainGroup.sections.map((section) => {
+                const lineKey = `${mainGroup.key}::${section.key}`;
+                const lineOpen = expandedDisplayLines.has(lineKey);
+                const lineLabel = section.name || "业务域直属产品";
+                const lineProductIds = section.items.map((p) => p.id);
+                return (
                   <div key={section.key} className="space-y-2 pl-4">
-                    {section.name ? (
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-medium text-muted-foreground">
-                          产品线 · {section.name}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        className="flex min-w-0 flex-1 items-center gap-2 rounded-md border bg-background px-3 py-2 text-left hover:bg-muted/40"
+                        onClick={() => setExpandedDisplayLines((prev) => toggleIdInSet(prev, lineKey))}
+                      >
+                        {lineOpen
+                          ? <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                          : <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />}
+                        <span className="text-sm font-medium">
+                          {section.name ? `产品线 · ${section.name}` : "业务域直属产品"}
                         </span>
                         <Badge variant="outline" className="text-[10px]">
                           {section.items.length}
                         </Badge>
-                      </div>
-                    ) : (
-                      <div className="text-sm font-medium text-muted-foreground">业务域直属产品</div>
-                    )}
-                    {section.items.map((product: Product) => renderProductCard(product))}
+                        {!lineOpen && (
+                          <span className="text-xs text-muted-foreground">点击查看产品</span>
+                        )}
+                      </button>
+                      {canEdit && lineProductIds.length > 0 && units.length > 0 && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="shrink-0"
+                          onClick={() => openBatchSettle(`line:${lineKey}`, {
+                            productIds: lineProductIds,
+                            label: lineLabel,
+                          })}
+                        >
+                          <Layers className="mr-1.5 h-3.5 w-3.5" />
+                          批量设置结算
+                        </Button>
+                      )}
+                    </div>
+                    {lineOpen && section.items.map((product: Product) => renderProductCard(product))}
                   </div>
-              ))}
+                );
+              })}
             </div>
           );
         })}
@@ -1083,7 +1124,16 @@ export default function ProductSettlement() {
       </Dialog>
 
       {/* ===== 批量结算弹窗 ===== */}
-      <Dialog open={!!batchSettleTarget} onOpenChange={(open) => !open && !batchSaving && setBatchSettleTarget(null)}>
+      <Dialog
+        open={!!batchSettleTarget}
+        onOpenChange={(open) => {
+          if (!open && !batchSaving) {
+            setBatchSettleTarget(null);
+            setBatchSettleIds([]);
+            setBatchSettleLabel("");
+          }
+        }}
+      >
         <DialogContent className="max-w-md max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>一键批量设置产品结算</DialogTitle>
@@ -1097,12 +1147,23 @@ export default function ProductSettlement() {
                   共 {settleConfigProducts.length * units.length} 条配置（覆盖已有规则）
                 </p>
               </>
+            ) : batchSettleTarget?.startsWith("line:") ? (
+              <>
+                <p>
+                  产品线：
+                  <strong>{batchSettleLabel || "-"}</strong>
+                </p>
+                <p>共 <strong>{batchSettleIds.length}</strong> 个产品</p>
+                <p>× 全部 <strong>{units.length}</strong> 个销售单位（覆盖已有规则）</p>
+              </>
             ) : (
               <>
                 <p>
                   产品：
                   <strong>
-                    {products.find((p) => p.id === batchSettleTarget)?.name || "-"}
+                    {batchSettleLabel
+                      || products.find((p) => p.id === batchSettleTarget)?.name
+                      || "-"}
                   </strong>
                 </p>
                 <p>× 全部 <strong>{units.length}</strong> 个销售单位（覆盖已有规则）</p>
