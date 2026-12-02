@@ -2,7 +2,14 @@ import { useMemo, useState } from 'react'
 import type { Product, SalesRecord, UnitProductSettlement } from '@/types'
 import { formatCurrency } from '@/lib/format'
 import { calcSaleSettlementIncome } from '@/lib/settlement'
-import { Tags, Plus, CheckSquare, X, Eraser, Pencil, Filter, Check } from 'lucide-react'
+import {
+  Tags, Plus, CheckSquare, X, Eraser, Pencil, Filter, Check, CornerDownRight,
+} from 'lucide-react'
+import {
+  buildChildToParent,
+  setParentChildren,
+  type BusinessDomainHierarchy,
+} from '@/lib/businessDomainHierarchy'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -50,6 +57,11 @@ type Props = {
   onRenameDomain?: (oldName: string, newName: string) => Promise<void> | void
   onClearAllDomains?: () => Promise<void> | void
   onUpdateCategory: (productId: string, category: string) => Promise<void>
+  /** 父域 → 用户勾选的子属业务域名（不改产品 category） */
+  domainHierarchy?: BusinessDomainHierarchy
+  onDomainHierarchyChange?: (next: BusinessDomainHierarchy) => void
+  /** 含父域展开后的勾选（用于产品筛选） */
+  expandedDomainKeys?: string[]
 }
 
 function getProductDomainKey(product: Product): string {
@@ -89,6 +101,9 @@ export default function MBusinessDomainSection({
   onRenameDomain,
   onClearAllDomains,
   onUpdateCategory,
+  domainHierarchy = {},
+  onDomainHierarchyChange,
+  expandedDomainKeys,
 }: Props) {
   const [newDomain, setNewDomain] = useState('')
   const [isDomainEditMode, setIsDomainEditMode] = useState(false)
@@ -102,6 +117,8 @@ export default function MBusinessDomainSection({
   const [selectedDomainKeysInner, setSelectedDomainKeysInner] = useState<string[]>([])
   const [productPickOpen, setProductPickOpen] = useState(false)
   const [pickedProductIds, setPickedProductIds] = useState<string[]>([])
+  const [childAssignParent, setChildAssignParent] = useState<string | null>(null)
+  const [childAssignDraft, setChildAssignDraft] = useState<string[]>([])
 
   const isDomainSelectionControlled = selectedDomainKeysProp !== undefined
   const selectedDomainKeys = isDomainSelectionControlled
@@ -189,10 +206,46 @@ export default function MBusinessDomainSection({
     [selectedDomainSummaries],
   )
 
+  const domainKeysForProducts = expandedDomainKeys ?? selectedDomainKeys
+
+  const childToParent = useMemo(
+    () => buildChildToParent(domainHierarchy),
+    [domainHierarchy],
+  )
+
+  const tableRows = useMemo(() => {
+    const used = new Set<string>()
+    const rows: Array<{ summary: DomainSummary; depth: number }> = []
+    const byKey = new Map(summaries.map((s) => [s.key, s]))
+
+    function pushKey(key: string, depth: number) {
+      if (used.has(key)) return
+      const s = byKey.get(key)
+      if (!s) return
+      used.add(key)
+      rows.push({ summary: s, depth })
+    }
+
+    const parentKeys = Object.keys(domainHierarchy).filter((p) => byKey.has(p))
+    for (const parent of parentKeys) {
+      pushKey(parent, 0)
+      for (const child of domainHierarchy[parent] || []) {
+        pushKey(child, 1)
+      }
+    }
+    for (const s of summaries) {
+      if (!used.has(s.key)) {
+        const depth = childToParent.has(s.key) ? 1 : 0
+        pushKey(s.key, depth)
+      }
+    }
+    return rows
+  }, [summaries, domainHierarchy, childToParent])
+
   const productsInSelectedDomains = useMemo(() => {
-    if (selectedDomainKeys.length === 0) return []
-    return products.filter((p) => selectedDomainKeys.includes(getProductDomainKey(p)))
-  }, [products, selectedDomainKeys])
+    if (domainKeysForProducts.length === 0) return []
+    return products.filter((p) => domainKeysForProducts.includes(getProductDomainKey(p)))
+  }, [products, domainKeysForProducts])
 
   const pickedProductTotal = useMemo(() => {
     const idSet = new Set(pickedProductIds)
@@ -336,9 +389,45 @@ export default function MBusinessDomainSection({
   }
 
   function toggleDomain(key: string) {
-    setSelectedDomainKeys((prev) =>
-      prev.includes(key) ? prev.filter((x) => x !== key) : [...prev, key],
+    const children = domainHierarchy[key] || []
+    setSelectedDomainKeys((prev) => {
+      const checked = prev.includes(key)
+      if (children.length === 0) {
+        return checked ? prev.filter((x) => x !== key) : [...prev, key]
+      }
+      if (checked) {
+        const drop = new Set([key, ...children])
+        return prev.filter((x) => !drop.has(x))
+      }
+      return Array.from(new Set([...prev, key, ...children]))
+    })
+  }
+
+  function openChildAssign(parentKey: string, parentName: string) {
+    if (parentKey === UNCATEGORIZED) return
+    setChildAssignParent(parentName)
+    setChildAssignDraft([...(domainHierarchy[parentName] || [])])
+  }
+
+  function toggleChildAssignDraft(name: string) {
+    setChildAssignDraft((prev) =>
+      prev.includes(name) ? prev.filter((x) => x !== name) : [...prev, name],
     )
+  }
+
+  function handleSaveChildAssign() {
+    if (!childAssignParent || !onDomainHierarchyChange) {
+      setChildAssignParent(null)
+      return
+    }
+    const next = setParentChildren(
+      childAssignParent,
+      childAssignDraft,
+      domainHierarchy,
+    )
+    onDomainHierarchyChange(next)
+    setChildAssignParent(null)
+    setChildAssignDraft([])
   }
 
   function toggleAllDomains() {
@@ -400,7 +489,7 @@ export default function MBusinessDomainSection({
             业务域分类与汇总
           </h3>
           <p className="text-xs text-muted-foreground mt-0.5">
-            勾选业务域可组合查看汇总；也可多选产品查看产品数 / 实收 / 结算收入
+            勾选业务域可组合查看汇总；编辑模式下可为父域「勾选子属」（不改产品分类，仅勾选父域时一并包含子域）
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -564,7 +653,7 @@ export default function MBusinessDomainSection({
           )}
           {isDomainEditMode && (
             <p className="w-full text-xs text-muted-foreground pt-0.5">
-              编辑模式下可点击名称改字、删除单个业务域或清空全部；完成后请点「完成编辑」
+              编辑模式下可改名、删除业务域；在表格父域行点「勾选子属」从现有域名中勾选确认（不自动新建名称）
             </p>
           )}
         </div>
@@ -621,8 +710,10 @@ export default function MBusinessDomainSection({
               </TableRow>
             </TableHeader>
             <TableBody>
-              {summaries.map((row) => {
+              {tableRows.map(({ summary: row, depth }) => {
                 const checked = selectedDomainKeys.includes(row.key)
+                const children = domainHierarchy[row.name] || []
+                const parentName = childToParent.get(row.name)
                 return (
                   <TableRow
                     key={row.key}
@@ -636,11 +727,54 @@ export default function MBusinessDomainSection({
                       />
                     </TableCell>
                     <TableCell className="font-medium">
-                      {row.key === UNCATEGORIZED ? (
-                        <span className="text-muted-foreground">{row.name}</span>
-                      ) : (
-                        <Badge className="bg-teal-100 text-teal-800">{row.name}</Badge>
-                      )}
+                      <div
+                        className="flex flex-wrap items-center gap-2"
+                        style={{ paddingLeft: depth > 0 ? `${depth * 1.25}rem` : undefined }}
+                      >
+                        {depth > 0 && (
+                          <CornerDownRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                        )}
+                        {row.key === UNCATEGORIZED ? (
+                          <span className="text-muted-foreground">{row.name}</span>
+                        ) : (
+                          <Badge
+                            variant="secondary"
+                            className={
+                              depth > 0
+                                ? 'bg-slate-100 text-slate-800'
+                                : 'bg-teal-100 text-teal-800'
+                            }
+                          >
+                            {row.name}
+                          </Badge>
+                        )}
+                        {depth > 0 && parentName && (
+                          <span className="text-[11px] text-muted-foreground">
+                            子属 · {parentName}
+                          </span>
+                        )}
+                        {depth === 0 && children.length > 0 && (
+                          <span className="text-[11px] text-teal-700">
+                            含 {children.length} 个子属
+                          </span>
+                        )}
+                        {isDomainEditMode
+                          && canEdit
+                          && onDomainHierarchyChange
+                          && row.key !== UNCATEGORIZED
+                          && depth === 0 && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            className="h-6 px-1.5 text-[11px]"
+                            disabled={saving}
+                            onClick={() => openChildAssign(row.key, row.name)}
+                          >
+                            勾选子属
+                          </Button>
+                        )}
+                      </div>
                     </TableCell>
                     <TableCell className="text-right">{row.productCount}</TableCell>
                     <TableCell className="text-right">
@@ -687,6 +821,77 @@ export default function MBusinessDomainSection({
           </Table>
         </CardContent>
       </Card>
+
+      <Dialog
+        open={!!childAssignParent}
+        onOpenChange={(open) => {
+          if (!open) {
+            setChildAssignParent(null)
+            setChildAssignDraft([])
+          }
+        }}
+      >
+        <DialogContent className="max-w-lg max-h-[85vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>勾选子属业务域</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3 py-2">
+            <p className="text-sm text-muted-foreground">
+              父域：<strong className="text-foreground">{childAssignParent}</strong>
+              <br />
+              仅从下列已有业务域中勾选；确认后归入该父域下展示，产品上的业务域名称不变。
+            </p>
+            <div className="max-h-64 space-y-1 overflow-y-auto rounded-md border p-2">
+              {domainOptions
+                .filter((d) => d !== childAssignParent)
+                .map((d) => {
+                  const otherParent = childToParent.get(d)
+                  const checked = childAssignDraft.includes(d)
+                  return (
+                    <label
+                      key={d}
+                      className="flex cursor-pointer items-start gap-2 rounded px-2 py-1.5 hover:bg-muted/50"
+                    >
+                      <Checkbox
+                        checked={checked}
+                        onCheckedChange={() => toggleChildAssignDraft(d)}
+                        className="mt-0.5"
+                      />
+                      <span className="text-sm leading-snug">
+                        {d}
+                        {otherParent && otherParent !== childAssignParent && (
+                          <span className="block text-[11px] text-amber-700">
+                            当前挂在「{otherParent}」下，保存后将改挂到本父域
+                          </span>
+                        )}
+                      </span>
+                    </label>
+                  )
+                })}
+              {domainOptions.filter((d) => d !== childAssignParent).length === 0 && (
+                <p className="py-4 text-center text-sm text-muted-foreground">
+                  暂无其它业务域可选
+                </p>
+              )}
+            </div>
+          </div>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setChildAssignParent(null)
+                setChildAssignDraft([])
+              }}
+            >
+              取消
+            </Button>
+            <Button type="button" onClick={handleSaveChildAssign} disabled={saving}>
+              确认归入
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={productPickOpen} onOpenChange={setProductPickOpen}>
         <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">

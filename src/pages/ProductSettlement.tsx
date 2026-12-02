@@ -39,6 +39,15 @@ import MBusinessDomainSection, {
 import MUnitSettlementList from "./ProductSettlement/components/m-unit-settlement-list";
 import MProductMergeDialog from "./ProductSettlement/components/m-product-merge-dialog";
 import { groupSimilarProducts, loadIgnoredSimilarGroupKeys } from "@/lib/productMerge";
+import {
+  clearBusinessDomainHierarchy,
+  expandDomainSelection,
+  loadBusinessDomainHierarchy,
+  removeDomainFromHierarchy,
+  renameDomainInHierarchy,
+  saveBusinessDomainHierarchy,
+  type BusinessDomainHierarchy,
+} from "@/lib/businessDomainHierarchy";
 
 function toggleIdInSet(prev: Set<string>, id: string): Set<string> {
   const next = new Set(prev);
@@ -104,6 +113,19 @@ export default function ProductSettlement() {
   // ---- 折叠：默认全部收起，点击再展开 ----
   const [expandedSettleProductIds, setExpandedSettleProductIds] = useState<Set<string>>(new Set());
   const [selectedDomainKeys, setSelectedDomainKeys] = useState<string[]>([]);
+  const [domainHierarchy, setDomainHierarchy] = useState<BusinessDomainHierarchy>(
+    () => loadBusinessDomainHierarchy(),
+  );
+  const expandedDomainKeys = useMemo(
+    () => expandDomainSelection(selectedDomainKeys, domainHierarchy),
+    [selectedDomainKeys, domainHierarchy],
+  );
+
+  function persistDomainHierarchy(next: BusinessDomainHierarchy) {
+    const normalized = { ...next }
+    setDomainHierarchy(normalized)
+    saveBusinessDomainHierarchy(normalized)
+  }
   const [settleConfigExpanded, setSettleConfigExpanded] = useState(true);
   /** 配置缺口速查：未设结算（个人提成缺口改在「人员管理」） */
   const [configGapFilter, setConfigGapFilter] = useState<'all' | 'noSettle'>('all');
@@ -147,16 +169,16 @@ export default function ProductSettlement() {
     if (configGapFilter === 'noSettle') {
       const ids = new Set(productsMissingSettle.map((p) => p.id));
       list = list.filter((p) => ids.has(p.id));
-    } else if (selectedDomainKeys.length === 0) {
+    } else if (expandedDomainKeys.length === 0) {
       return [];
     } else {
       list = list.filter((p) =>
-        selectedDomainKeys.includes(getProductDomainKey(p)),
+        expandedDomainKeys.includes(getProductDomainKey(p)),
       );
     }
     return list;
   }, [
-    filteredProducts, selectedDomainKeys, configGapFilter,
+    filteredProducts, expandedDomainKeys, configGapFilter,
     productsMissingSettle,
   ]);
 
@@ -378,6 +400,7 @@ export default function ProductSettlement() {
     const c = name.trim();
     if (!c) return;
     setExtraDomains((prev) => prev.filter((d) => d !== c));
+    persistDomainHierarchy(removeDomainFromHierarchy(domainHierarchy, c));
     const targets = products.filter((p) => (p.category || '').trim() === c);
     for (const p of targets) {
       await updateProduct(p.id, { category: '' });
@@ -392,6 +415,7 @@ export default function ProductSettlement() {
       const withoutOld = prev.filter((d) => d !== from);
       return withoutOld.includes(to) ? withoutOld : [...withoutOld, to];
     });
+    persistDomainHierarchy(renameDomainInHierarchy(domainHierarchy, from, to));
     const targets = products.filter((p) => (p.category || '').trim() === from);
     for (const p of targets) {
       await updateProduct(p.id, { category: to });
@@ -400,6 +424,7 @@ export default function ProductSettlement() {
 
   async function handleClearAllDomains() {
     setExtraDomains([]);
+    persistDomainHierarchy(clearBusinessDomainHierarchy());
     const targets = productsFromSales.filter((p) => (p.category || '').trim());
     for (const p of targets) {
       await updateProduct(p.id, { category: '' });
@@ -560,6 +585,9 @@ export default function ProductSettlement() {
         onRenameDomain={handleRenameDomain}
         onClearAllDomains={handleClearAllDomains}
         onUpdateCategory={handleUpdateProductCategory}
+        domainHierarchy={domainHierarchy}
+        onDomainHierarchyChange={persistDomainHierarchy}
+        expandedDomainKeys={expandedDomainKeys}
       />
 
       {/* ==================== 结算配置：按单位（默认）/ 按产品 ==================== */}
@@ -649,7 +677,7 @@ export default function ProductSettlement() {
             selectedMonth={selectedMonth}
             canEdit={canEdit}
             selectedDomainKeys={
-              configGapFilter === 'all' ? selectedDomainKeys : []
+              configGapFilter === 'all' ? expandedDomainKeys : []
             }
             search={search}
             gapFilter={configGapFilter}
