@@ -1,12 +1,13 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import type { Product, SalesRecord, UnitProductSettlement } from '@/types'
 import { formatCurrency } from '@/lib/format'
 import { calcSaleSettlementIncome } from '@/lib/settlement'
 import {
-  Tags, Plus, CheckSquare, X, Eraser, Pencil, Filter, Check, CornerDownRight,
+  Tags, Plus, X, Eraser, Pencil, Filter, Check, CornerDownRight,
 } from 'lucide-react'
 import {
   buildChildToParent,
+  removeDomainFromHierarchy,
   setParentChildren,
   type BusinessDomainHierarchy,
 } from '@/lib/businessDomainHierarchy'
@@ -117,8 +118,9 @@ export default function MBusinessDomainSection({
   const [selectedDomainKeysInner, setSelectedDomainKeysInner] = useState<string[]>([])
   const [productPickOpen, setProductPickOpen] = useState(false)
   const [pickedProductIds, setPickedProductIds] = useState<string[]>([])
-  /** 主产品（主业务域）：其下勾选的二级目录来自已有业务域 */
+  const [createMainOpen, setCreateMainOpen] = useState(false)
   const [mainDomain, setMainDomain] = useState('')
+  const [mainDomainOrigin, setMainDomainOrigin] = useState('')
   const [secondaryDraft, setSecondaryDraft] = useState<string[]>([])
 
   const isDomainSelectionControlled = selectedDomainKeysProp !== undefined
@@ -220,14 +222,17 @@ export default function MBusinessDomainSection({
     const byKey = new Map(summaries.map((s) => [s.key, s]))
 
     function pushKey(key: string, depth: number) {
-      if (used.has(key)) return
-      const s = byKey.get(key)
-      if (!s) return
+      if (used.has(key) || !key) return
       used.add(key)
+      const s = byKey.get(key) || {
+        key,
+        name: key,
+        ...emptySummary(),
+      }
       rows.push({ summary: s, depth })
     }
 
-    const parentKeys = Object.keys(domainHierarchy).filter((p) => byKey.has(p))
+    const parentKeys = Object.keys(domainHierarchy)
     for (const parent of parentKeys) {
       pushKey(parent, 0)
       for (const child of domainHierarchy[parent] || []) {
@@ -367,13 +372,13 @@ export default function MBusinessDomainSection({
     setIsDomainEditMode((v) => !v)
   }
 
-  useEffect(() => {
-    if (!mainDomain) {
-      setSecondaryDraft([])
-      return
-    }
-    setSecondaryDraft([...(domainHierarchy[mainDomain] || [])])
-  }, [mainDomain, domainHierarchy])
+  function openCreateMain(existingName = '') {
+    const name = existingName.trim()
+    setMainDomainOrigin(name)
+    setMainDomain(name)
+    setSecondaryDraft(name ? [...(domainHierarchy[name] || [])] : [])
+    setCreateMainOpen(true)
+  }
 
   function openBatchAssign(onlyUncategorized = false) {
     setBatchDomain(domainOptions[0] || '')
@@ -418,14 +423,22 @@ export default function MBusinessDomainSection({
     )
   }
 
-  function handleSaveSecondary() {
-    if (!mainDomain || !onDomainHierarchyChange) {
-      alert('请先选择主产品（主业务域）')
+  function handleCreateMain() {
+    const name = mainDomain.trim()
+    if (!name) {
+      alert('请填写主业务域名称')
       return
     }
-    onDomainHierarchyChange(
-      setParentChildren(mainDomain, secondaryDraft, domainHierarchy),
-    )
+    if (secondaryDraft.includes(name)) {
+      alert('主业务域不能勾成自己的二级目录')
+      return
+    }
+    if (!domainOptions.includes(name)) onAddDomain?.(name)
+    const base = mainDomainOrigin && mainDomainOrigin !== name
+      ? removeDomainFromHierarchy(domainHierarchy, mainDomainOrigin)
+      : domainHierarchy
+    onDomainHierarchyChange?.(setParentChildren(name, secondaryDraft, base))
+    setCreateMainOpen(false)
   }
 
   function toggleAllDomains() {
@@ -487,79 +500,56 @@ export default function MBusinessDomainSection({
             业务域分类与汇总
           </h3>
           <p className="text-xs text-muted-foreground mt-1 leading-relaxed">
-            先选主产品（主业务域），再勾选其下二级目录；二级目录从已有业务域带入。表格勾选用于下方结算。
+            点「创建主业务域」，填写名称，再勾选已有业务域作为二级目录。
           </p>
         </div>
         {canEdit && (
-          <Button
-            type="button"
-            variant={isDomainEditMode ? 'default' : 'outline'}
-            size="sm"
-            onClick={handleToggleDomainEditMode}
-            disabled={saving}
-          >
-            <Pencil className="mr-1.5 h-3.5 w-3.5" />
-            {isDomainEditMode ? '完成管理' : '管理业务域'}
-          </Button>
-        )}
-      </div>
-
-      {canEdit && onDomainHierarchyChange && (
-        <Card>
-          <CardContent className="space-y-3 p-4">
-            <div className="flex flex-wrap items-end gap-3">
-              <div className="min-w-[220px] flex-1 space-y-1">
-                <Label className="text-xs">主产品（主业务域）</Label>
-                <Select
-                  value={mainDomain || undefined}
-                  onValueChange={setMainDomain}
-                >
-                  <SelectTrigger className="h-9">
-                    <SelectValue placeholder="选择已有业务域作为主产品" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {domainOptions.map((d) => (
-                      <SelectItem key={d} value={d}>{d}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+          <div className="flex flex-wrap gap-2">
+            {onDomainHierarchyChange && (
               <Button
                 type="button"
                 size="sm"
-                disabled={!mainDomain || saving}
-                onClick={handleSaveSecondary}
+                onClick={() => openCreateMain()}
+                disabled={saving}
               >
-                保存二级目录
+                <Plus className="mr-1.5 h-3.5 w-3.5" />
+                创建主业务域
               </Button>
-            </div>
-            {mainDomain ? (
-              <div className="space-y-2">
-                <p className="text-xs text-muted-foreground">
-                  在「{mainDomain}」下勾选二级目录（来自已归档业务域，不新建名称）
-                </p>
-                <div className="grid max-h-52 gap-1 overflow-y-auto sm:grid-cols-2">
-                  {domainOptions.filter((d) => d !== mainDomain).map((d) => (
-                    <label
-                      key={d}
-                      className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 hover:bg-muted/50"
-                    >
-                      <Checkbox
-                        checked={secondaryDraft.includes(d)}
-                        onCheckedChange={() => toggleSecondaryDraft(d)}
-                      />
-                      <span className="text-sm">{d}</span>
-                    </label>
-                  ))}
-                </div>
-              </div>
-            ) : (
-              <p className="text-xs text-muted-foreground">
-                请先选择主产品，再勾选要挂在其下的已有业务域。
-              </p>
             )}
-          </CardContent>
-        </Card>
+            <Button
+              type="button"
+              variant={isDomainEditMode ? 'default' : 'outline'}
+              size="sm"
+              onClick={handleToggleDomainEditMode}
+              disabled={saving}
+            >
+              <Pencil className="mr-1.5 h-3.5 w-3.5" />
+              {isDomainEditMode ? '完成管理' : '管理业务域'}
+            </Button>
+          </div>
+        )}
+      </div>
+
+      {Object.keys(domainHierarchy).length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs text-muted-foreground">主业务域</span>
+          {Object.keys(domainHierarchy).map((name) => (
+            <Button
+              key={name}
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-7"
+              disabled={!canEdit}
+              onClick={() => openCreateMain(name)}
+            >
+              {name}
+              <span className="ml-1 text-muted-foreground">
+                {domainHierarchy[name]?.length || 0}
+              </span>
+            </Button>
+          ))}
+        </div>
       )}
 
       {canEdit && isDomainEditMode && (
@@ -902,6 +892,54 @@ export default function MBusinessDomainSection({
           </Table>
         </CardContent>
       </Card>
+
+      <Dialog open={createMainOpen} onOpenChange={setCreateMainOpen}>
+        <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>{mainDomainOrigin ? '编辑主业务域' : '创建主业务域'}</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3 py-2">
+            <div className="space-y-1">
+              <Label className="text-xs">主业务域名称</Label>
+              <Input
+                value={mainDomain}
+                onChange={(e) => setMainDomain(e.target.value)}
+                placeholder="填写主业务域名称"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') handleCreateMain()
+                }}
+              />
+            </div>
+            <div className="space-y-2">
+              <p className="text-xs text-muted-foreground">
+                勾选已有业务域，作为这个主业务域的二级目录
+              </p>
+              <div className="grid max-h-64 gap-1 overflow-y-auto sm:grid-cols-2">
+                {domainOptions.filter((d) => d !== mainDomain.trim()).map((d) => (
+                  <label
+                    key={d}
+                    className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 hover:bg-muted/50"
+                  >
+                    <Checkbox
+                      checked={secondaryDraft.includes(d)}
+                      onCheckedChange={() => toggleSecondaryDraft(d)}
+                    />
+                    <span className="text-sm">{d}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setCreateMainOpen(false)}>
+              取消
+            </Button>
+            <Button type="button" onClick={handleCreateMain} disabled={saving}>
+              {mainDomainOrigin ? '保存' : '创建'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={productPickOpen} onOpenChange={setProductPickOpen}>
         <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
