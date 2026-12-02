@@ -6,7 +6,9 @@ import { createFullPermissions, normalizePermissions } from "./permissions";
 import { parsePerformanceSplitText } from "./lib/parsePerformanceSplit";
 import { normalizeSaleDate } from "./lib/saleDate";
 
-const DB_PATH = path.join(__dirname, "..", "data", "database.db");
+const DB_PATH = process.env.PM_DB_PATH
+  ? path.resolve(process.env.PM_DB_PATH)
+  : path.join(__dirname, "..", "data", "database.db");
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let db: any;
@@ -804,6 +806,9 @@ function initSchema() {
   runSchemaStep("runSalesDataReconcile", () => {
     runSalesDataReconcile();
   });
+  runSchemaStep("mergeJinanWarehouses", () => {
+    mergeJinanWarehouses();
+  });
   runSchemaStep("deleteEmptyPersonnelPerformanceTargets", () => {
     db.prepare(
       "DELETE FROM performance_targets WHERE personnel_id IS NULL OR TRIM(personnel_id) = ''",
@@ -1508,6 +1513,708 @@ function reconcileSalesCollaboratorsFromPersonText(): number {
     console.info(`[db] reconcileSalesCollaboratorsFromPersonText: fixed ${fixed} row(s)`);
   }
   return fixed;
+}
+
+const JINAN_MERGE_NOTICE_ID = "ntf_jinan_warehouse_merge";
+const JINAN_TARGET_NAME = "济南分仓";
+const JINAN_SOURCE_NAMES = ["济南分仓1", "济南分仓2"];
+
+type JinanUnitSnap = {
+  id: string;
+  name: string;
+  address: string;
+  contact: string;
+  contact_phone: string;
+  description: string;
+  group_admin_id: string;
+  group_admin_name: string;
+  military_cadre_id: string;
+  military_cadre_name: string;
+  org_dept_id: string;
+  org_dept_name: string;
+  unit_leader_id: string;
+  unit_leader_name: string;
+  theater: string;
+  opened_at: string;
+};
+
+/**
+ * 把「济南分仓1」「济南分仓2」并成一个「济南分仓」。
+ * 销售、人员、成本、收入都改挂到保留的单位上，不删这些业务数据。
+ * 同一产品的结算/提成规则不一致时整次停下，避免自行覆盖。
+ * 单位名称消失后下次启动自然跳过。
+ */
+function mergeJinanWarehouses() {
+  const targetRows = db
+    .prepare(
+      `SELECT id, name, address, contact, contact_phone, description,
+              group_admin_id, group_admin_name, military_cadre_id, military_cadre_name,
+              org_dept_id, org_dept_name, unit_leader_id, unit_leader_name,
+              theater, opened_at
+       FROM sales_units
+       WHERE TRIM(name) IN (?, ?, ?)`,
+    )
+    .all(JINAN_TARGET_NAME, JINAN_SOURCE_NAMES[0], JINAN_SOURCE_NAMES[1]) as JinanUnitSnap[];
+
+  if (!targetRows.length) return;
+  const keeper =
+    targetRows.find((u) => u.name.trim() === JINAN_TARGET_NAME)
+    || targetRows.find((u) => u.name.trim() === JINAN_SOURCE_NAMES[0])
+    || targetRows[0];
+  const sources = targetRows.filter((u) => u.id !== keeper.id);
+  if (!sources.length && keeper.name.trim() === JINAN_TARGET_NAME) return;
+
+  const sourceIds = sources.map((u) => u.id);
+  const conflicts = collectJinanMergeConflicts(keeper.id, sources);
+  if (conflicts.length) {
+    const msg = formatJinanMergeConflicts(conflicts);
+    rememberJinanMergeNotice(msg);
+    throw new Error(msg);
+  }
+
+  db.exec("BEGIN");
+  try {
+    if (keeper.name.trim() !== JINAN_TARGET_NAME) {
+      db.prepare("UPDATE sales_units SET name = ? WHERE id = ?").run(JINAN_TARGET_NAME, keeper.id);
+      keeper.name = JINAN_TARGET_NAME;
+    }
+    for (const source of sources) {
+      absorbJinanUnitProfile(keeper, source);
+      mergeJinanMoneyRows(keeper.id, source.id);
+      retargetJinanSimpleRows(keeper.id, source.id);
+    }
+    rewriteJinanTextReferences(keeper.id, sourceIds);
+    for (const source of sources) {
+      const peopleLeft = db
+        .prepare("SELECT COUNT(*) AS c FROM personnel WHERE sales_unit_id = ?")
+        .get(source.id) as { c: number };
+      const assignLeft = db
+        .prepare("SELECT COUNT(*) AS c FROM personnel_unit_assignments WHERE sales_unit_id = ?")
+        .get(source.id) as { c: number };
+      if ((Number(peopleLeft?.c) || 0) > 0 || (Number(assignLeft?.c) || 0) > 0) {
+        throw new Error(`旧单位仍有人员或归属记录，已回滚（${source.name.trim()}）`);
+      }
+      db.prepare("DELETE FROM sales_units WHERE id = ?").run(source.id);
+    }
+    db.prepare("DELETE FROM notifications WHERE id = ?").run(JINAN_MERGE_NOTICE_ID);
+    db.exec("COMMIT");
+    console.info(
+      `[db] mergeJinanWarehouses: kept ${keeper.id} as ${JINAN_TARGET_NAME}, removed ${sourceIds.length} unit shell(s)`,
+    );
+  } catch (err) {
+    try {
+      db.exec("ROLLBACK");
+    } catch {
+      // ignore rollback errors
+    }
+    const msg = err instanceof Error ? err.message : String(err);
+    rememberJinanMergeNotice(`济南分仓合并未执行：${msg}`);
+    throw err;
+  }
+}
+
+function rememberJinanMergeNotice(message: string) {
+  const text = message.slice(0, 2000);
+  db.prepare(
+    `INSERT INTO notifications (id, type, title, message, timestamp, read)
+     VALUES (?, 'system', '济南分仓合并未执行', ?, datetime('now'), 0)
+     ON CONFLICT(id) DO UPDATE SET
+       message = excluded.message,
+       title = excluded.title,
+       read = 0,
+       timestamp = datetime('now')`,
+  ).run(JINAN_MERGE_NOTICE_ID, text);
+}
+
+function formatJinanMergeConflicts(conflicts: string[]): string {
+  const head = conflicts.slice(0, 8).join("；");
+  const more = conflicts.length > 8 ? `；另有 ${conflicts.length - 8} 条` : "";
+  return `济南分仓合并已停下：${head}${more}。两边数据都未改。`;
+}
+
+function collectJinanMergeConflicts(keeperId: string, sources: JinanUnitSnap[]): string[] {
+  const conflicts: string[] = [];
+  for (const source of sources) {
+    conflicts.push(
+      ...conflictRows({
+        table: "unit_product_settlements",
+        label: "产品结算规则",
+        keeperId,
+        source,
+        matchSql: "product_id = ?",
+        matchArgs: (row) => [row.product_id],
+        describe: (row) => `产品「${lookupName("products", String(row.product_id || "")) || row.product_id}」`,
+        ignore: ["id", "sales_unit_id", "product_id", "created_at", "updated_at"],
+      }),
+    );
+    conflicts.push(
+      ...conflictRows({
+        table: "product_person_commissions",
+        label: "个人提成规则",
+        keeperId,
+        source,
+        matchSql: "product_id = ? AND personnel_id = ?",
+        matchArgs: (row) => [row.product_id, row.personnel_id],
+        describe: (row) =>
+          `产品「${lookupName("products", String(row.product_id || "")) || row.product_id}」人员「${lookupName("personnel", String(row.personnel_id || "")) || row.personnel_id}」`,
+        ignore: ["id", "sales_unit_id", "product_id", "personnel_id", "created_at", "updated_at"],
+      }),
+    );
+    conflicts.push(
+      ...conflictSingleRow({
+        table: "team_mgmt_commission_rules",
+        label: "团队管理提成",
+        keeperId,
+        source,
+        idColumn: "sales_unit_id",
+        ignore: ["id", "sales_unit_id", "created_at", "updated_at"],
+        blank: (row) => isBlankJson(row.managers_json) && isBlankJson(row.tiers_json) && !String(row.note || "").trim(),
+      }),
+    );
+    conflicts.push(
+      ...conflictSingleRow({
+        table: "payroll_unit_score_rules",
+        label: "绩效评分项",
+        keeperId,
+        source,
+        idColumn: "unit_id",
+        ignore: ["unit_id", "updated_by", "updated_by_id", "updated_at", "uploaded_at"],
+        blank: (row) => isBlankJson(row.items_json),
+      }),
+    );
+    conflicts.push(...conflictCommissionAdj(keeperId, source));
+  }
+  return conflicts;
+}
+
+function lookupName(table: "products" | "personnel", id: string): string {
+  if (!id) return "";
+  const row = db.prepare(`SELECT name FROM ${table} WHERE id = ?`).get(id) as { name?: string } | undefined;
+  return String(row?.name || "").trim();
+}
+
+function ruleSignature(row: Record<string, unknown>, ignore: string[]): string {
+  const skip = new Set(ignore);
+  const obj: Record<string, string | number> = {};
+  for (const key of Object.keys(row).sort()) {
+    if (skip.has(key)) continue;
+    const value = row[key];
+    if (typeof value === "number") obj[key] = Math.round(value * 1e6) / 1e6;
+    else if (typeof value === "bigint") obj[key] = Number(value);
+    else obj[key] = value == null ? "" : String(value).trim();
+  }
+  return JSON.stringify(obj);
+}
+
+function isBlankJson(value: unknown): boolean {
+  const text = String(value ?? "").trim();
+  if (!text || text === "[]" || text === "null") return true;
+  try {
+    const parsed = JSON.parse(text);
+    return Array.isArray(parsed) && parsed.length === 0;
+  } catch {
+    return false;
+  }
+}
+
+function conflictRows(options: {
+  table: string;
+  label: string;
+  keeperId: string;
+  source: JinanUnitSnap;
+  matchSql: string;
+  matchArgs: (row: Record<string, unknown>) => unknown[];
+  describe: (row: Record<string, unknown>) => string;
+  ignore: string[];
+}): string[] {
+  const rows = db
+    .prepare(`SELECT * FROM ${options.table} WHERE sales_unit_id = ?`)
+    .all(options.source.id) as Record<string, unknown>[];
+  const conflicts: string[] = [];
+  for (const row of rows) {
+    const keeperRow = db
+      .prepare(`SELECT * FROM ${options.table} WHERE sales_unit_id = ? AND ${options.matchSql}`)
+      .get(options.keeperId, ...options.matchArgs(row)) as Record<string, unknown> | undefined;
+    if (!keeperRow) continue;
+    if (ruleSignature(keeperRow, options.ignore) === ruleSignature(row, options.ignore)) continue;
+    conflicts.push(
+      `${options.source.name.trim()}与${JINAN_TARGET_NAME}的${options.label}不一致（${options.describe(row)}）`,
+    );
+  }
+  return conflicts;
+}
+
+function conflictSingleRow(options: {
+  table: string;
+  label: string;
+  keeperId: string;
+  source: JinanUnitSnap;
+  idColumn: string;
+  ignore: string[];
+  blank: (row: Record<string, unknown>) => boolean;
+}): string[] {
+  const sourceRow = db
+    .prepare(`SELECT * FROM ${options.table} WHERE ${options.idColumn} = ?`)
+    .get(options.source.id) as Record<string, unknown> | undefined;
+  const keeperRow = db
+    .prepare(`SELECT * FROM ${options.table} WHERE ${options.idColumn} = ?`)
+    .get(options.keeperId) as Record<string, unknown> | undefined;
+  if (!sourceRow || !keeperRow) return [];
+  if (options.blank(sourceRow) || options.blank(keeperRow)) return [];
+  if (ruleSignature(keeperRow, options.ignore) === ruleSignature(sourceRow, options.ignore)) return [];
+  return [`${options.source.name.trim()}与${JINAN_TARGET_NAME}的${options.label}不一致`];
+}
+
+function conflictCommissionAdj(keeperId: string, source: JinanUnitSnap): string[] {
+  const rows = db
+    .prepare("SELECT * FROM commission_order_adj_scopes WHERE unit_id = ?")
+    .all(source.id) as Record<string, unknown>[];
+  const conflicts: string[] = [];
+  for (const row of rows) {
+    const keeperRow = db
+      .prepare(
+        `SELECT * FROM commission_order_adj_scopes
+         WHERE unit_id = ? AND year_month = ? AND personnel_id = ?`,
+      )
+      .get(keeperId, row.year_month, row.personnel_id) as Record<string, unknown> | undefined;
+    if (!keeperRow) continue;
+    if (isBlankJson(row.adj_json) || isBlankJson(keeperRow.adj_json)) continue;
+    if (ruleSignature(keeperRow, ["id", "year_month", "personnel_id", "unit_id", "updated_by", "updated_by_id", "updated_at", "uploaded_at"])
+      === ruleSignature(row, ["id", "year_month", "personnel_id", "unit_id", "updated_by", "updated_by_id", "updated_at", "uploaded_at"])) {
+      continue;
+    }
+    const person = lookupName("personnel", String(row.personnel_id || ""));
+    conflicts.push(
+      `${source.name.trim()}与${JINAN_TARGET_NAME}的提成订单调整不一致（${row.year_month} ${person || row.personnel_id}）`,
+    );
+  }
+  return conflicts;
+}
+
+function absorbJinanUnitProfile(keeper: JinanUnitSnap, source: JinanUnitSnap) {
+  const fill: Array<[keyof JinanUnitSnap, string]> = [
+    ["address", "address"],
+    ["contact", "contact"],
+    ["contact_phone", "contact_phone"],
+    ["group_admin_id", "group_admin_id"],
+    ["group_admin_name", "group_admin_name"],
+    ["military_cadre_id", "military_cadre_id"],
+    ["military_cadre_name", "military_cadre_name"],
+    ["org_dept_id", "org_dept_id"],
+    ["org_dept_name", "org_dept_name"],
+    ["unit_leader_id", "unit_leader_id"],
+    ["unit_leader_name", "unit_leader_name"],
+    ["theater", "theater"],
+  ];
+  for (const [field] of fill) {
+    if (String(keeper[field] || "").trim() || !String(source[field] || "").trim()) continue;
+    db.prepare(`UPDATE sales_units SET ${field} = ? WHERE id = ?`).run(source[field], keeper.id);
+    keeper[field] = source[field];
+  }
+  const sourceOpened = String(source.opened_at || "").trim();
+  const keeperOpened = String(keeper.opened_at || "").trim();
+  if (sourceOpened && (!keeperOpened || sourceOpened < keeperOpened)) {
+    db.prepare("UPDATE sales_units SET opened_at = ? WHERE id = ?").run(sourceOpened, keeper.id);
+    keeper.opened_at = sourceOpened;
+  }
+  const bits = [
+    ["地址", source.address],
+    ["联系人", source.contact],
+    ["电话", source.contact_phone],
+    ["战区", source.theater],
+    ["团长", source.group_admin_name],
+    ["军干", source.military_cadre_name],
+    ["组织部", source.org_dept_name],
+    ["负责人", source.unit_leader_name],
+    ["说明", source.description],
+  ].flatMap(([label, value]) => {
+    const text = String(value || "").trim();
+    return text ? [`${label}:${text}`] : [];
+  });
+  if (!bits.length) return;
+  const line = `[并入${source.name.trim()}] ${bits.join("；")}`;
+  const prev = String(keeper.description || "");
+  if (prev.includes(line)) return;
+  const next = prev.trim() ? `${prev.trim()}\n${line}` : line;
+  db.prepare("UPDATE sales_units SET description = ? WHERE id = ?").run(next, keeper.id);
+  keeper.description = next;
+}
+
+function sumNullable(a: unknown, b: unknown): number | null {
+  const aNil = a == null || a === "";
+  const bNil = b == null || b === "";
+  if (aNil && bNil) return null;
+  return (aNil ? 0 : Number(a) || 0) + (bNil ? 0 : Number(b) || 0);
+}
+
+function joinRemark(a: unknown, b: unknown): string {
+  const left = String(a || "").trim();
+  const right = String(b || "").trim();
+  if (!left) return right;
+  if (!right || left === right) return left;
+  return `${left}；${right}`;
+}
+
+function mergeJinanMoneyRows(keeperId: string, sourceId: string) {
+  mergeMonthlyAmounts("revenue_settlements", keeperId, sourceId);
+  mergeMonthlyAmounts("cost_settlements", keeperId, sourceId);
+  const targets = db
+    .prepare("SELECT * FROM performance_targets WHERE sales_unit_id = ?")
+    .all(sourceId) as Record<string, unknown>[];
+  for (const row of targets) {
+    const personnelId = String(row.personnel_id || "");
+    const existing = db
+      .prepare(
+        `SELECT * FROM performance_targets
+         WHERE sales_unit_id = ? AND year_month = ? AND IFNULL(personnel_id, '') = ?`,
+      )
+      .get(keeperId, row.year_month, personnelId) as Record<string, unknown> | undefined;
+    if (!existing) {
+      db.prepare("UPDATE performance_targets SET sales_unit_id = ? WHERE id = ?").run(keeperId, row.id);
+      continue;
+    }
+    db.prepare(
+      "UPDATE performance_targets SET target_amount = ?, note = ? WHERE id = ?",
+    ).run(
+      (Number(existing.target_amount) || 0) + (Number(row.target_amount) || 0),
+      joinRemark(existing.note, row.note),
+      existing.id,
+    );
+    db.prepare("DELETE FROM performance_targets WHERE id = ?").run(row.id);
+  }
+  foldOrMoveRules("unit_product_settlements", keeperId, sourceId, "product_id = ?", (row) => [row.product_id], [
+    "id", "sales_unit_id", "product_id", "created_at", "updated_at",
+  ]);
+  foldOrMoveRules(
+    "product_person_commissions",
+    keeperId,
+    sourceId,
+    "product_id = ? AND personnel_id = ?",
+    (row) => [row.product_id, row.personnel_id],
+    ["id", "sales_unit_id", "product_id", "personnel_id", "created_at", "updated_at"],
+  );
+  foldSingleRule(
+    "team_mgmt_commission_rules",
+    "sales_unit_id",
+    keeperId,
+    sourceId,
+    ["id", "sales_unit_id", "created_at", "updated_at"],
+    (row) => isBlankJson(row.managers_json) && isBlankJson(row.tiers_json) && !String(row.note || "").trim(),
+  );
+  foldSingleRule(
+    "payroll_unit_score_rules",
+    "unit_id",
+    keeperId,
+    sourceId,
+    ["unit_id", "updated_by", "updated_by_id", "updated_at", "uploaded_at"],
+    (row) => isBlankJson(row.items_json),
+  );
+  const adjustments = db
+    .prepare("SELECT * FROM commission_order_adj_scopes WHERE unit_id = ?")
+    .all(sourceId) as Record<string, unknown>[];
+  for (const row of adjustments) {
+    const existing = db
+      .prepare(
+        `SELECT * FROM commission_order_adj_scopes
+         WHERE unit_id = ? AND year_month = ? AND personnel_id = ?`,
+      )
+      .get(keeperId, row.year_month, row.personnel_id) as Record<string, unknown> | undefined;
+    if (!existing) {
+      db.prepare("UPDATE commission_order_adj_scopes SET unit_id = ? WHERE id = ?").run(keeperId, row.id);
+      continue;
+    }
+    const ignore = ["id", "year_month", "personnel_id", "unit_id", "updated_by", "updated_by_id", "updated_at", "uploaded_at"];
+    const same = ruleSignature(existing, ignore) === ruleSignature(row, ignore);
+    if (!same && !isBlankJson(row.adj_json) && !isBlankJson(existing.adj_json)) {
+      throw new Error("提成订单调整在写入时发现不一致，已回滚");
+    }
+    if (!same && isBlankJson(existing.adj_json) && !isBlankJson(row.adj_json)) {
+      db.prepare("UPDATE commission_order_adj_scopes SET adj_json = ? WHERE id = ?").run(row.adj_json, existing.id);
+    }
+    db.prepare("DELETE FROM commission_order_adj_scopes WHERE id = ?").run(row.id);
+  }
+}
+
+function mergeMonthlyAmounts(table: "revenue_settlements" | "cost_settlements", keeperId: string, sourceId: string) {
+  const rows = db
+    .prepare(`SELECT * FROM ${table} WHERE sales_unit_id = ?`)
+    .all(sourceId) as Record<string, unknown>[];
+  for (const row of rows) {
+    const existing = db
+      .prepare(`SELECT * FROM ${table} WHERE sales_unit_id = ? AND year_month = ?`)
+      .get(keeperId, row.year_month) as Record<string, unknown> | undefined;
+    if (!existing) {
+      db.prepare(`UPDATE ${table} SET sales_unit_id = ? WHERE id = ?`).run(keeperId, row.id);
+      continue;
+    }
+    db.prepare(
+      `UPDATE ${table}
+       SET estimated_amount = ?, actual_amount = ?, is_adjusted = ?, remark = ?
+       WHERE id = ?`,
+    ).run(
+      (Number(existing.estimated_amount) || 0) + (Number(row.estimated_amount) || 0),
+      sumNullable(existing.actual_amount, row.actual_amount),
+      Number(existing.is_adjusted) || Number(row.is_adjusted) ? 1 : 0,
+      joinRemark(existing.remark, row.remark),
+      existing.id,
+    );
+    db.prepare(`DELETE FROM ${table} WHERE id = ?`).run(row.id);
+  }
+}
+
+function foldOrMoveRules(
+  table: string,
+  keeperId: string,
+  sourceId: string,
+  matchSql: string,
+  matchArgs: (row: Record<string, unknown>) => unknown[],
+  ignore: string[],
+) {
+  const rows = db
+    .prepare(`SELECT * FROM ${table} WHERE sales_unit_id = ?`)
+    .all(sourceId) as Record<string, unknown>[];
+  for (const row of rows) {
+    const existing = db
+      .prepare(`SELECT * FROM ${table} WHERE sales_unit_id = ? AND ${matchSql}`)
+      .get(keeperId, ...matchArgs(row)) as Record<string, unknown> | undefined;
+    if (!existing) {
+      db.prepare(`UPDATE ${table} SET sales_unit_id = ? WHERE id = ?`).run(keeperId, row.id);
+      continue;
+    }
+    if (ruleSignature(existing, ignore) !== ruleSignature(row, ignore)) {
+      throw new Error(`${table} 在写入时发现不一致，已回滚`);
+    }
+    db.prepare(`DELETE FROM ${table} WHERE id = ?`).run(row.id);
+  }
+}
+
+function foldSingleRule(
+  table: string,
+  idColumn: string,
+  keeperId: string,
+  sourceId: string,
+  ignore: string[],
+  blank: (row: Record<string, unknown>) => boolean,
+) {
+  const sourceRow = db
+    .prepare(`SELECT * FROM ${table} WHERE ${idColumn} = ?`)
+    .get(sourceId) as Record<string, unknown> | undefined;
+  if (!sourceRow) return;
+  const keeperRow = db
+    .prepare(`SELECT * FROM ${table} WHERE ${idColumn} = ?`)
+    .get(keeperId) as Record<string, unknown> | undefined;
+  if (!keeperRow) {
+    db.prepare(`UPDATE ${table} SET ${idColumn} = ? WHERE ${idColumn} = ?`).run(keeperId, sourceId);
+    return;
+  }
+  const same = ruleSignature(keeperRow, ignore) === ruleSignature(sourceRow, ignore);
+  if (!same && !blank(keeperRow) && !blank(sourceRow)) {
+    throw new Error(`${table} 在写入时发现不一致，已回滚`);
+  }
+  if (!same && blank(keeperRow) && !blank(sourceRow)) {
+    if (table === "team_mgmt_commission_rules") {
+      db.prepare(
+        `UPDATE team_mgmt_commission_rules
+         SET managers_json = ?, tiers_json = ?, note = ? WHERE sales_unit_id = ?`,
+      ).run(sourceRow.managers_json, sourceRow.tiers_json, sourceRow.note || "", keeperId);
+    } else if (table === "payroll_unit_score_rules") {
+      db.prepare(
+        "UPDATE payroll_unit_score_rules SET items_json = ? WHERE unit_id = ?",
+      ).run(sourceRow.items_json, keeperId);
+    }
+  }
+  db.prepare(`DELETE FROM ${table} WHERE ${idColumn} = ?`).run(sourceId);
+}
+
+function retargetJinanSimpleRows(keeperId: string, sourceId: string) {
+  const tables = [
+    "personnel",
+    "personnel_unit_assignments",
+    "sales_records",
+    "cost_records",
+    "income_records",
+    "products",
+  ];
+  for (const table of tables) {
+    db.prepare(`UPDATE ${table} SET sales_unit_id = ? WHERE sales_unit_id = ?`).run(keeperId, sourceId);
+  }
+}
+
+function replaceQuotedIds(text: string, sourceIds: string[], keeperId: string): string {
+  let next = text;
+  for (const sourceId of sourceIds) {
+    if (!sourceId || !next.includes(sourceId)) continue;
+    next = next.split(`"${sourceId}"`).join(`"${keeperId}"`);
+  }
+  return next;
+}
+
+function replaceOldUnitLabels(text: string): string {
+  return text.replace(/济南分仓[12](?!\d)/g, JINAN_TARGET_NAME);
+}
+
+function rewriteJinanTextReferences(keeperId: string, sourceIds: string[]) {
+  db.prepare(
+    `UPDATE sales_records SET sales_unit_name = ?
+     WHERE TRIM(sales_unit_name) IN (?, ?)`,
+  ).run(JINAN_TARGET_NAME, JINAN_SOURCE_NAMES[0], JINAN_SOURCE_NAMES[1]);
+  db.prepare(
+    `UPDATE sync_order_failures SET sales_unit_name = ?
+     WHERE TRIM(sales_unit_name) IN (?, ?)`,
+  ).run(JINAN_TARGET_NAME, JINAN_SOURCE_NAMES[0], JINAN_SOURCE_NAMES[1]);
+
+  const sales = db
+    .prepare(
+      `SELECT id, sales_person_name, remark, collaborators
+       FROM sales_records
+       WHERE sales_person_name LIKE '%济南分仓1%'
+          OR sales_person_name LIKE '%济南分仓2%'
+          OR remark LIKE '%济南分仓1%'
+          OR remark LIKE '%济南分仓2%'
+          OR collaborators LIKE '%济南分仓1%'
+          OR collaborators LIKE '%济南分仓2%'
+          ${sourceIds.map(() => "OR collaborators LIKE ?").join(" ")}`,
+    )
+    .all(...sourceIds.map((id) => `%${id}%`)) as Array<{
+      id: string;
+      sales_person_name: string;
+      remark: string;
+      collaborators: string;
+    }>;
+  const updateSale = db.prepare(
+    "UPDATE sales_records SET sales_person_name = ?, remark = ?, collaborators = ? WHERE id = ?",
+  );
+  for (const row of sales) {
+    const collaborators = replaceOldUnitLabels(replaceQuotedIds(String(row.collaborators || ""), sourceIds, keeperId));
+    const person = replaceOldUnitLabels(String(row.sales_person_name || ""));
+    const remark = replaceOldUnitLabels(String(row.remark || ""));
+    if (collaborators === (row.collaborators || "") && person === (row.sales_person_name || "") && remark === (row.remark || "")) {
+      continue;
+    }
+    updateSale.run(person, remark, collaborators, row.id);
+  }
+
+  const people = db
+    .prepare(
+      `SELECT id, cost_allocation_json FROM personnel
+       WHERE cost_allocation_json LIKE '%济南分仓1%'
+          OR cost_allocation_json LIKE '%济南分仓2%'
+          ${sourceIds.map(() => "OR cost_allocation_json LIKE ?").join(" ")}`,
+    )
+    .all(...sourceIds.map((id) => `%${id}%`)) as Array<{ id: string; cost_allocation_json: string }>;
+  const updatePerson = db.prepare("UPDATE personnel SET cost_allocation_json = ? WHERE id = ?");
+  for (const row of people) {
+    const next = remapCostAllocationJson(String(row.cost_allocation_json || ""), sourceIds, keeperId);
+    if (next !== row.cost_allocation_json) updatePerson.run(next, row.id);
+  }
+
+  rewriteJsonIdColumn("users", "id", "managed_unit_ids", sourceIds, keeperId);
+  rewriteJsonIdColumn("payroll_month_scopes", "year_month", "unit_ids_json", sourceIds, keeperId);
+
+  const failures = db
+    .prepare(
+      `SELECT id, payload_json FROM sync_order_failures
+       WHERE payload_json LIKE '%济南分仓1%'
+          OR payload_json LIKE '%济南分仓2%'
+          ${sourceIds.map(() => "OR payload_json LIKE ?").join(" ")}`,
+    )
+    .all(...sourceIds.map((id) => `%${id}%`)) as Array<{ id: string; payload_json: string }>;
+  const updateFailure = db.prepare("UPDATE sync_order_failures SET payload_json = ? WHERE id = ?");
+  for (const row of failures) {
+    const next = replaceOldUnitLabels(replaceQuotedIds(String(row.payload_json || ""), sourceIds, keeperId));
+    if (next !== (row.payload_json || "")) updateFailure.run(next, row.id);
+  }
+}
+
+function rewriteJsonIdColumn(
+  table: string,
+  keyColumn: string,
+  jsonColumn: string,
+  sourceIds: string[],
+  keeperId: string,
+) {
+  const from = new Set(sourceIds);
+  const rows = db.prepare(`SELECT ${keyColumn} AS key, ${jsonColumn} AS json FROM ${table}`).all() as Array<{
+    key: string;
+    json: string;
+  }>;
+  const update = db.prepare(`UPDATE ${table} SET ${jsonColumn} = ? WHERE ${keyColumn} = ?`);
+  for (const row of rows) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(row.json || "[]");
+    } catch {
+      continue;
+    }
+    if (!Array.isArray(parsed)) continue;
+    let changed = false;
+    const seen = new Set<string>();
+    const next: string[] = [];
+    for (const item of parsed) {
+      let id = String(item || "");
+      if (from.has(id)) {
+        id = keeperId;
+        changed = true;
+      }
+      if (!id || seen.has(id)) {
+        if (id && seen.has(id)) changed = true;
+        continue;
+      }
+      seen.add(id);
+      next.push(id);
+    }
+    if (changed) update.run(JSON.stringify(next), row.key);
+  }
+}
+
+function remapCostAllocationJson(raw: string, sourceIds: string[], keeperId: string): string {
+  if (!raw.trim()) return raw;
+  let data: Record<string, unknown>;
+  try {
+    data = JSON.parse(replaceQuotedIds(raw, sourceIds, keeperId)) as Record<string, unknown>;
+  } catch {
+    return replaceOldUnitLabels(replaceQuotedIds(raw, sourceIds, keeperId));
+  }
+  if (Array.isArray(data.shares)) data.shares = collapseAllocationShares(data.shares);
+  if (Array.isArray(data.monthOverrides)) {
+    data.monthOverrides = data.monthOverrides.map((item) => {
+      if (!item || typeof item !== "object") return item;
+      const row = item as Record<string, unknown>;
+      if (Array.isArray(row.shares)) row.shares = collapseAllocationShares(row.shares);
+      return row;
+    });
+  }
+  return JSON.stringify(data);
+}
+
+function collapseAllocationShares(shares: unknown[]): unknown[] {
+  const order: string[] = [];
+  const map = new Map<string, { salesUnitId: string; ratio: number; amount: number; hadRatio: boolean; hadAmount: boolean }>();
+  for (const item of shares) {
+    if (!item || typeof item !== "object") continue;
+    const row = item as { salesUnitId?: string; ratio?: number; amount?: number };
+    const uid = String(row.salesUnitId || "");
+    if (!map.has(uid)) {
+      map.set(uid, { salesUnitId: uid, ratio: 0, amount: 0, hadRatio: false, hadAmount: false });
+      order.push(uid);
+    }
+    const acc = map.get(uid)!;
+    if (row.ratio != null && String(row.ratio) !== "") {
+      acc.ratio += Number(row.ratio) || 0;
+      acc.hadRatio = true;
+    }
+    if (row.amount != null && String(row.amount) !== "") {
+      acc.amount += Number(row.amount) || 0;
+      acc.hadAmount = true;
+    }
+  }
+  return order.map((uid) => {
+    const acc = map.get(uid)!;
+    const out: { salesUnitId: string; ratio?: number; amount?: number } = { salesUnitId: uid };
+    if (acc.hadRatio) out.ratio = acc.ratio;
+    if (acc.hadAmount) out.amount = acc.amount;
+    return out;
+  });
 }
 
 export type UnitDataReconcileReport = {
