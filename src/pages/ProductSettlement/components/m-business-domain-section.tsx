@@ -3,10 +3,11 @@ import type { Product, SalesRecord, UnitProductSettlement } from '@/types'
 import { formatCurrency } from '@/lib/format'
 import { calcSaleSettlementIncome } from '@/lib/settlement'
 import {
-  Tags, Plus, X, Eraser, Pencil, Filter, Check, CornerDownRight,
+  Tags, Plus, X, Eraser, Pencil, Filter, Check, CornerDownRight, ChevronDown, ChevronRight,
 } from 'lucide-react'
 import {
   buildChildToParent,
+  getDescendants,
   removeDomainFromHierarchy,
   setParentChildren,
   type BusinessDomainHierarchy,
@@ -58,10 +59,10 @@ type Props = {
   onRenameDomain?: (oldName: string, newName: string) => Promise<void> | void
   onClearAllDomains?: () => Promise<void> | void
   onUpdateCategory: (productId: string, category: string) => Promise<void>
-  /** 父域 → 用户勾选的子属业务域名（不改产品 category） */
+  /** 业务域 → 产品线（不改产品 category） */
   domainHierarchy?: BusinessDomainHierarchy
   onDomainHierarchyChange?: (next: BusinessDomainHierarchy) => void
-  /** 含父域展开后的勾选（用于产品筛选） */
+  /** 含业务域展开后的产品线勾选（用于产品筛选） */
   expandedDomainKeys?: string[]
 }
 
@@ -119,9 +120,11 @@ export default function MBusinessDomainSection({
   const [productPickOpen, setProductPickOpen] = useState(false)
   const [pickedProductIds, setPickedProductIds] = useState<string[]>([])
   const [createMainOpen, setCreateMainOpen] = useState(false)
+  const [expandedDomainNodes, setExpandedDomainNodes] = useState<Set<string>>(new Set())
   const [mainDomain, setMainDomain] = useState('')
   const [mainDomainOrigin, setMainDomainOrigin] = useState('')
   const [secondaryDraft, setSecondaryDraft] = useState<string[]>([])
+  const [newProductLine, setNewProductLine] = useState('')
 
   const isDomainSelectionControlled = selectedDomainKeysProp !== undefined
   const selectedDomainKeys = isDomainSelectionControlled
@@ -232,21 +235,45 @@ export default function MBusinessDomainSection({
       rows.push({ summary: s, depth })
     }
 
-    const parentKeys = Object.keys(domainHierarchy)
-    for (const parent of parentKeys) {
-      pushKey(parent, 0)
-      for (const child of domainHierarchy[parent] || []) {
-        pushKey(child, 1)
-      }
+    const roots = new Set<string>()
+    for (const parent of Object.keys(domainHierarchy)) {
+      if (!childToParent.has(parent)) roots.add(parent)
     }
     for (const s of summaries) {
-      if (!used.has(s.key)) {
-        const depth = childToParent.has(s.key) ? 1 : 0
-        pushKey(s.key, depth)
-      }
+      if (!childToParent.has(s.key)) roots.add(s.key)
     }
+    Array.from(roots)
+      .sort((a, b) => a.localeCompare(b, 'zh-CN'))
+      .forEach((key) => {
+        pushKey(key, 0)
+        for (const line of domainHierarchy[key] || []) {
+          pushKey(line, 1)
+        }
+      })
+
     return rows
   }, [summaries, domainHierarchy, childToParent])
+
+  const summaryByKey = useMemo(
+    () => new Map(summaries.map((row) => [row.key, row])),
+    [summaries],
+  )
+
+  function rolledSummary(row: DomainSummary): DomainSummary {
+    const descendants = getDescendants(row.name, domainHierarchy)
+    if (descendants.length === 0) return row
+    const parts = [
+      row,
+      ...descendants.map((key) => summaryByKey.get(key)).filter(Boolean),
+    ] as DomainSummary[]
+    return { ...row, ...sumRows(parts) }
+  }
+
+  const visibleTableRows = tableRows.filter(({ summary, depth }) => {
+    if (depth === 0) return true
+    const parent = childToParent.get(summary.name)
+    return Boolean(parent && expandedDomainNodes.has(parent))
+  })
 
   const productsInSelectedDomains = useMemo(() => {
     if (domainKeysForProducts.length === 0) return []
@@ -377,6 +404,7 @@ export default function MBusinessDomainSection({
     setMainDomainOrigin(name)
     setMainDomain(name)
     setSecondaryDraft(name ? [...(domainHierarchy[name] || [])] : [])
+    setNewProductLine('')
     setCreateMainOpen(true)
   }
 
@@ -403,17 +431,17 @@ export default function MBusinessDomainSection({
   }
 
   function toggleDomain(key: string) {
-    const children = domainHierarchy[key] || []
+    const descendants = getDescendants(key, domainHierarchy)
     setSelectedDomainKeys((prev) => {
       const checked = prev.includes(key)
-      if (children.length === 0) {
+      if (descendants.length === 0) {
         return checked ? prev.filter((x) => x !== key) : [...prev, key]
       }
       if (checked) {
-        const drop = new Set([key, ...children])
+        const drop = new Set([key, ...descendants])
         return prev.filter((x) => !drop.has(x))
       }
-      return Array.from(new Set([...prev, key, ...children]))
+      return Array.from(new Set([...prev, key, ...descendants]))
     })
   }
 
@@ -423,21 +451,36 @@ export default function MBusinessDomainSection({
     )
   }
 
+  function addProductLineToDraft() {
+    const line = newProductLine.trim()
+    if (!line) return
+    if (line === mainDomain.trim()) {
+      alert('产品线名称不能与业务域相同')
+      return
+    }
+    setSecondaryDraft((prev) => (prev.includes(line) ? prev : [...prev, line]))
+    setNewProductLine('')
+  }
+
   function handleCreateMain() {
     const name = mainDomain.trim()
     if (!name) {
-      alert('请填写主业务域名称')
+      alert('请填写业务域名称')
       return
     }
     if (secondaryDraft.includes(name)) {
-      alert('主业务域不能勾成自己的二级目录')
+      alert('业务域不能同时当作自己的产品线')
       return
     }
     if (!domainOptions.includes(name)) onAddDomain?.(name)
+    for (const line of secondaryDraft) {
+      if (!domainOptions.includes(line) && line !== name) onAddDomain?.(line)
+    }
     const base = mainDomainOrigin && mainDomainOrigin !== name
       ? removeDomainFromHierarchy(domainHierarchy, mainDomainOrigin)
       : domainHierarchy
-    onDomainHierarchyChange?.(setParentChildren(name, secondaryDraft, base))
+    const next = setParentChildren(name, secondaryDraft, base)
+    onDomainHierarchyChange?.(next)
     setCreateMainOpen(false)
   }
 
@@ -467,11 +510,11 @@ export default function MBusinessDomainSection({
   async function handleBatchSave() {
     const domain = batchDomain.trim()
     if (!domain) {
-      alert('请先选择或输入业务域')
+      alert('请先选择或输入产品线')
       return
     }
     if (selectedProductIds.length === 0) {
-      alert('请勾选要归入该业务域的产品')
+      alert('请勾选要归入该产品线的产品')
       return
     }
     setSaving(true)
@@ -500,7 +543,7 @@ export default function MBusinessDomainSection({
             业务域分类与汇总
           </h3>
           <p className="text-xs text-muted-foreground mt-1 leading-relaxed">
-            点「创建主业务域」，填写名称，再勾选已有业务域作为二级目录。
+            结构：业务域 → 产品线 → 产品。产品来自销售订单；产品线在「创建业务域」里填写添加，再把产品归到对应产品线。
           </p>
         </div>
         {canEdit && (
@@ -513,7 +556,7 @@ export default function MBusinessDomainSection({
                 disabled={saving}
               >
                 <Plus className="mr-1.5 h-3.5 w-3.5" />
-                创建主业务域
+                创建业务域
               </Button>
             )}
             <Button
@@ -530,10 +573,12 @@ export default function MBusinessDomainSection({
         )}
       </div>
 
-      {Object.keys(domainHierarchy).length > 0 && (
+      {Object.keys(domainHierarchy).some((name) => !childToParent.has(name)) && (
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs text-muted-foreground">主业务域</span>
-          {Object.keys(domainHierarchy).map((name) => (
+          <span className="text-xs text-muted-foreground">业务域</span>
+          {Object.keys(domainHierarchy)
+            .filter((name) => !childToParent.has(name))
+            .map((name) => (
             <Button
               key={name}
               type="button"
@@ -598,7 +643,7 @@ export default function MBusinessDomainSection({
               <div className="space-y-2 rounded-md border bg-background p-3">
                 <p className="text-xs font-medium text-muted-foreground">2 · 产品归类</p>
                 <p className="text-[11px] text-muted-foreground leading-snug">
-                  把产品的「分类」设为某一业务域（会写入产品档案）。
+                  把销售订单产品归到某一「产品线」（写入产品档案分类）。
                 </p>
                 <div className="flex flex-wrap gap-2">
                   {products.length > 0 && (
@@ -729,7 +774,7 @@ export default function MBusinessDomainSection({
               已选 {selectedDomainKeys.length} 个业务域
               {domainKeysForProducts.length > selectedDomainKeys.length && (
                 <span className="text-muted-foreground">
-                  （含子属展开后 {domainKeysForProducts.length} 个）
+                  （含产品线共 {domainKeysForProducts.length} 个）
                 </span>
               )}
               ，用于下方结算配置
@@ -797,10 +842,15 @@ export default function MBusinessDomainSection({
               </TableRow>
             </TableHeader>
             <TableBody>
-              {tableRows.map(({ summary: row, depth }) => {
-                const checked = selectedDomainKeys.includes(row.key)
-                const children = domainHierarchy[row.name] || []
-                const parentName = childToParent.get(row.name)
+              {visibleTableRows.map(({ summary, depth }) => {
+                const nodeOpen = expandedDomainNodes.has(summary.name)
+                const children = domainHierarchy[summary.name] || []
+                const hasKids = children.length > 0
+                const shown = hasKids && !nodeOpen ? rolledSummary(summary) : summary
+                const row = shown
+                const checked = selectedDomainKeys.includes(summary.key)
+                const parentName = childToParent.get(summary.name)
+                const levelLabel = depth === 0 ? '业务域' : '产品线'
                 return (
                   <TableRow
                     key={row.key}
@@ -810,7 +860,7 @@ export default function MBusinessDomainSection({
                       <Checkbox
                         checked={checked}
                         onCheckedChange={() => toggleDomain(row.key)}
-                        aria-label={`选择业务域 ${row.name}`}
+                        aria-label={`选择${levelLabel} ${row.name}`}
                       />
                     </TableCell>
                     <TableCell className="font-medium">
@@ -818,16 +868,32 @@ export default function MBusinessDomainSection({
                         className="flex flex-wrap items-center gap-2"
                         style={{ paddingLeft: depth > 0 ? `${depth * 1.25}rem` : undefined }}
                       >
-                        {depth > 0 && (
+                        {hasKids ? (
+                          <button
+                            type="button"
+                            className="rounded p-0.5 hover:bg-muted"
+                            aria-label={nodeOpen ? '收起产品线' : '展开产品线'}
+                            onClick={() => setExpandedDomainNodes((prev) => {
+                              const next = new Set(prev)
+                              if (next.has(summary.name)) next.delete(summary.name)
+                              else next.add(summary.name)
+                              return next
+                            })}
+                          >
+                            {nodeOpen
+                              ? <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
+                              : <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" />}
+                          </button>
+                        ) : depth > 0 ? (
                           <CornerDownRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                        )}
+                        ) : null}
                         {row.key === UNCATEGORIZED ? (
                           <span className="text-muted-foreground">{row.name}</span>
                         ) : (
                           <Badge
                             variant="secondary"
                             className={
-                              depth > 0
+                              depth === 1
                                 ? 'bg-slate-100 text-slate-800'
                                 : 'bg-teal-100 text-teal-800'
                             }
@@ -835,14 +901,14 @@ export default function MBusinessDomainSection({
                             {row.name}
                           </Badge>
                         )}
-                        {depth > 0 && parentName && (
+                        {depth === 1 && parentName && (
                           <span className="text-[11px] text-muted-foreground">
-                            子属 · {parentName}
+                            产品线 · {parentName}
                           </span>
                         )}
-                        {depth === 0 && children.length > 0 && (
+                        {depth === 0 && hasKids && (
                           <span className="text-[11px] text-teal-700">
-                            含 {children.length} 个子属
+                            含 {children.length} 条产品线
                           </span>
                         )}
                       </div>
@@ -896,38 +962,80 @@ export default function MBusinessDomainSection({
       <Dialog open={createMainOpen} onOpenChange={setCreateMainOpen}>
         <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>{mainDomainOrigin ? '编辑主业务域' : '创建主业务域'}</DialogTitle>
+            <DialogTitle>{mainDomainOrigin ? '编辑业务域' : '创建业务域'}</DialogTitle>
           </DialogHeader>
-          <div className="space-y-3 py-2">
+          <div className="space-y-4 py-2">
             <div className="space-y-1">
-              <Label className="text-xs">主业务域名称</Label>
+              <Label className="text-xs">业务域名称</Label>
               <Input
                 value={mainDomain}
                 onChange={(e) => setMainDomain(e.target.value)}
-                placeholder="填写主业务域名称"
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') handleCreateMain()
-                }}
+                placeholder="例如：柜柜业务域"
               />
             </div>
             <div className="space-y-2">
+              <Label className="text-xs">产品线</Label>
               <p className="text-xs text-muted-foreground">
-                勾选已有业务域，作为这个主业务域的二级目录
+                直接填写添加；第三层是销售订单里的产品，创建后把产品归到对应产品线即可。
               </p>
-              <div className="grid max-h-64 gap-1 overflow-y-auto sm:grid-cols-2">
-                {domainOptions.filter((d) => d !== mainDomain.trim()).map((d) => (
-                  <label
-                    key={d}
-                    className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 hover:bg-muted/50"
-                  >
-                    <Checkbox
-                      checked={secondaryDraft.includes(d)}
-                      onCheckedChange={() => toggleSecondaryDraft(d)}
-                    />
-                    <span className="text-sm">{d}</span>
-                  </label>
-                ))}
+              <div className="flex gap-2">
+                <Input
+                  value={newProductLine}
+                  onChange={(e) => setNewProductLine(e.target.value)}
+                  placeholder="输入产品线名称，如：小渲风"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault()
+                      addProductLineToDraft()
+                    }
+                  }}
+                />
+                <Button type="button" variant="outline" onClick={addProductLineToDraft}>
+                  添加
+                </Button>
               </div>
+              {secondaryDraft.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 rounded-md border bg-muted/20 p-2">
+                  {secondaryDraft.map((line) => (
+                    <Badge
+                      key={line}
+                      variant="secondary"
+                      className="gap-1 bg-slate-100 text-slate-800"
+                    >
+                      {line}
+                      <button
+                        type="button"
+                        className="rounded-full hover:bg-muted"
+                        aria-label={`移除产品线 ${line}`}
+                        onClick={() => toggleSecondaryDraft(line)}
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </Badge>
+                  ))}
+                </div>
+              )}
+              {domainOptions.filter((d) => d !== mainDomain.trim() && !secondaryDraft.includes(d)).length > 0 && (
+                <div className="space-y-1">
+                  <p className="text-[11px] text-muted-foreground">或勾选已有名称作为产品线</p>
+                  <div className="grid max-h-40 gap-1 overflow-y-auto sm:grid-cols-2">
+                    {domainOptions
+                      .filter((d) => d !== mainDomain.trim() && !secondaryDraft.includes(d))
+                      .map((d) => (
+                        <label
+                          key={d}
+                          className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 hover:bg-muted/50"
+                        >
+                          <Checkbox
+                            checked={false}
+                            onCheckedChange={() => toggleSecondaryDraft(d)}
+                          />
+                          <span className="text-sm">{d}</span>
+                        </label>
+                      ))}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
           <DialogFooter>
@@ -1034,17 +1142,17 @@ export default function MBusinessDomainSection({
       <Dialog open={batchOpen} onOpenChange={(open) => !saving && setBatchOpen(open)}>
         <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>勾选产品归入业务域</DialogTitle>
+            <DialogTitle>勾选产品归入产品线</DialogTitle>
           </DialogHeader>
           <div className="space-y-4 py-2">
             <div className="space-y-2">
-              <Label>目标业务域</Label>
+              <Label>目标产品线</Label>
               <Select
                 value={batchDomain || undefined}
                 onValueChange={setBatchDomain}
               >
                 <SelectTrigger>
-                  <SelectValue placeholder="选择已有业务域" />
+                  <SelectValue placeholder="选择已有产品线" />
                 </SelectTrigger>
                 <SelectContent>
                   {domainOptions.map((d) => (
@@ -1055,7 +1163,7 @@ export default function MBusinessDomainSection({
               <Input
                 value={batchDomain}
                 onChange={(e) => setBatchDomain(e.target.value)}
-                placeholder="或直接输入新业务域名称"
+                placeholder="或直接输入新产品线名称"
               />
             </div>
             <div className="space-y-2">
@@ -1162,7 +1270,7 @@ export default function MBusinessDomainSection({
 
 export { UNCATEGORIZED, UNCATEGORIZED_LABEL, getProductDomainKey }
 
-/** 产品行上的业务域选择器 */
+/** 产品行上的产品线选择器 */
 export function MProductDomainSelect({
   product,
   domainOptions,
@@ -1191,7 +1299,7 @@ export function MProductDomainSelect({
         className="h-8 w-[140px]"
         onClick={(e) => e.stopPropagation()}
       >
-        <SelectValue placeholder="业务域" />
+        <SelectValue placeholder="产品线" />
       </SelectTrigger>
       <SelectContent>
         <SelectItem value={UNCATEGORIZED}>{UNCATEGORIZED_LABEL}</SelectItem>

@@ -11,6 +11,7 @@ import {
   UNCATEGORIZED_LABEL,
   getProductDomainKey,
 } from './m-business-domain-section'
+import { groupByMainDomain, type BusinessDomainHierarchy } from '@/lib/businessDomainHierarchy'
 import {
   Building2, ChevronDown, ChevronRight, Package, Pencil, Trash2, AlertTriangle,
 } from 'lucide-react'
@@ -33,19 +34,27 @@ type Props = {
   canEdit: boolean
   /** 业务域筛选；空 = 全部 */
   selectedDomainKeys: string[]
+  domainHierarchy?: BusinessDomainHierarchy
   search: string
   gapFilter: 'all' | 'noSettle'
   onEdit: (productId: string, unitId: string) => void
   onClear: (productId: string, unitId: string) => void
 }
 
+type ProductRow = {
+  product: Product
+  ups?: UnitProductSettlement
+  income: number
+}
+
 type DomainGroup = {
   key: string
   name: string
-  rows: Array<{
-    product: Product
-    ups?: UnitProductSettlement
-    income: number
+  hasChildren: boolean
+  sections: Array<{
+    key: string
+    name: string
+    rows: ProductRow[]
   }>
 }
 
@@ -64,6 +73,7 @@ export default function MUnitSettlementList({
   selectedMonth,
   canEdit,
   selectedDomainKeys,
+  domainHierarchy = {},
   search,
   gapFilter,
   onEdit,
@@ -71,6 +81,7 @@ export default function MUnitSettlementList({
 }: Props) {
   const [filterUnitId, setFilterUnitId] = useState('all')
   const [expandedUnitIds, setExpandedUnitIds] = useState<Set<string>>(new Set())
+  const [expandedMainKeys, setExpandedMainKeys] = useState<Set<string>>(new Set())
   const [onlyShowGaps, setOnlyShowGaps] = useState(false)
 
   const productsFiltered = useMemo(() => {
@@ -104,37 +115,159 @@ export default function MUnitSettlementList({
   }
 
   function buildDomainGroups(unitId: string): DomainGroup[] {
-    const map = new Map<string, DomainGroup>()
-    for (const product of productsFiltered) {
+    const eligible = productsFiltered.filter((product) => {
       const ups = findUps(product.id, unitId)
-      const isGapSettle = !ups
+      if (gapFilter === 'noSettle' && ups) return false
+      if (onlyShowGaps && ups) return false
+      return true
+    })
+    const grouped = groupByMainDomain(
+      eligible,
+      (product) => getProductDomainKey(product),
+      (key) => (key === UNCATEGORIZED ? UNCATEGORIZED_LABEL : key),
+      domainHierarchy,
+    )
+    return grouped.map((main) => ({
+      key: main.key,
+      name: main.name,
+      hasChildren: main.hasChildren,
+      sections: main.sections.map((section) => ({
+        key: section.key,
+        name: section.name,
+        rows: section.items.map((product) => ({
+          product,
+          ups: findUps(product.id, unitId),
+          income: calcUnitIncome(product.id, unitId),
+        })),
+      })),
+    }))
+  }
 
-      if (gapFilter === 'noSettle' && !isGapSettle) continue
-      if (onlyShowGaps && ups) continue
-
-      const key = getProductDomainKey(product)
-      const name = key === UNCATEGORIZED ? UNCATEGORIZED_LABEL : key
-      let group = map.get(key)
-      if (!group) {
-        group = { key, name, rows: [] }
-        map.set(key, group)
-      }
-      group.rows.push({
-        product,
-        ups,
-        income: calcUnitIncome(product.id, unitId),
-      })
-    }
-    return Array.from(map.values())
-      .map((g) => ({
-        ...g,
-        rows: g.rows.sort((a, b) => a.product.name.localeCompare(b.product.name, 'zh-CN')),
-      }))
-      .sort((a, b) => {
-        if (a.key === UNCATEGORIZED) return 1
-        if (b.key === UNCATEGORIZED) return -1
-        return a.name.localeCompare(b.name, 'zh-CN')
-      })
+  function renderProductTable(rows: ProductRow[], unitId: string) {
+    if (rows.length === 0) return null
+    return (
+      <div className="overflow-x-auto rounded-md border">
+        <Table>
+          <TableHeader>
+            <TableRow className="bg-muted/40">
+              <TableHead>产品</TableHead>
+              <TableHead className="text-right">结算方式</TableHead>
+              <TableHead className="text-right">比例 / 金额</TableHead>
+              <TableHead>生效时间</TableHead>
+              <TableHead className="text-right">结算奖励</TableHead>
+              <TableHead>管理/业绩</TableHead>
+              <TableHead className="text-right">
+                {selectedMonth} 结算收入
+              </TableHead>
+              <TableHead className="text-right">操作</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {rows.map(({ product, ups, income }) => (
+              <TableRow
+                key={product.id}
+                className={!ups ? 'bg-amber-50/50' : undefined}
+              >
+                <TableCell className="text-sm font-medium">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span>{product.name}</span>
+                    {!ups && (
+                      <Badge
+                        variant="outline"
+                        className="border-amber-300 text-amber-800 text-[10px] px-1.5 py-0"
+                      >
+                        未设结算
+                      </Badge>
+                    )}
+                  </div>
+                </TableCell>
+                <TableCell className="text-right">
+                  {ups ? (
+                    <Badge
+                      className={
+                        ups.settlementType === 'percentage'
+                          ? 'bg-cyan-100 text-cyan-700'
+                          : 'bg-teal-100 text-teal-700'
+                      }
+                    >
+                      {ups.settlementType === 'percentage' ? '按比例' : '按件固定'}
+                    </Badge>
+                  ) : (
+                    <span className="text-xs text-muted-foreground">未配置</span>
+                  )}
+                </TableCell>
+                <TableCell className="text-right text-sm font-medium">
+                  {ups
+                    ? (ups.settlementType === 'percentage'
+                      ? `${ups.settlementRate}%`
+                      : `${formatCurrency(ups.settlementAmount || 0)}/件`)
+                    : (
+                      <span className="text-muted-foreground">默认 100%</span>
+                    )}
+                </TableCell>
+                <TableCell className="text-xs text-muted-foreground">
+                  {ups ? formatSettlementPeriod(ups) : '-'}
+                </TableCell>
+                <TableCell className="text-right text-sm">
+                  {ups && (ups.rewardAmount || 0) > 0 ? (
+                    <span className="text-amber-600">
+                      +{formatCurrency(ups.rewardAmount || 0)}/件
+                    </span>
+                  ) : (
+                    <span className="text-muted-foreground">-</span>
+                  )}
+                </TableCell>
+                <TableCell>
+                  <div className="flex flex-col gap-1 items-start">
+                    {ups?.excludeFromTeamMgmt ? (
+                      <Badge className="bg-slate-100 text-slate-700 text-[10px]">
+                        不参与管理提成
+                      </Badge>
+                    ) : (
+                      <span className="text-xs text-muted-foreground">管理提成·参与</span>
+                    )}
+                    {ups?.excludeFromPerformance ? (
+                      <Badge className="bg-orange-100 text-orange-800 text-[10px]">
+                        不参与业绩汇入
+                      </Badge>
+                    ) : (
+                      <span className="text-xs text-muted-foreground">业绩汇入·参与</span>
+                    )}
+                  </div>
+                </TableCell>
+                <TableCell className="text-right text-sm font-medium text-cyan-600">
+                  {income > 0 ? formatCurrency(income) : '-'}
+                </TableCell>
+                <TableCell className="text-right">
+                  {canEdit ? (
+                    <div className="flex justify-end gap-1">
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        onClick={() => onEdit(product.id, unitId)}
+                      >
+                        <Pencil className="h-4 w-4" />
+                      </Button>
+                      {ups?.id && (
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          onClick={() => onClear(product.id, unitId)}
+                        >
+                          <Trash2 className="h-4 w-4 text-destructive" />
+                        </Button>
+                      )}
+                    </div>
+                  ) : (
+                    <span className="text-xs text-muted-foreground">仅查看</span>
+                  )}
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </div>
+    )
   }
 
   function getUnitStats(unitId: string) {
@@ -183,7 +316,10 @@ export default function MUnitSettlementList({
         const expanded = expandedUnitIds.has(unit.id) || filterUnitId === unit.id
         const stats = getUnitStats(unit.id)
         const groups = expanded ? buildDomainGroups(unit.id) : []
-        const rowCount = groups.reduce((n, g) => n + g.rows.length, 0)
+        const rowCount = groups.reduce(
+          (n, g) => n + g.sections.reduce((m, s) => m + s.rows.length, 0),
+          0,
+        )
 
         return (
           <Card key={unit.id}>
@@ -222,138 +358,46 @@ export default function MUnitSettlementList({
                       当前筛选下暂无产品
                     </p>
                   )}
-                  {groups.map((group) => (
+                  {groups.map((group) => {
+                    const mainKey = `${unit.id}:${group.key}`
+                    const mainOpen = expandedMainKeys.has(mainKey)
+                    const productCount = group.sections.reduce((n, s) => n + s.rows.length, 0)
+                    return (
                     <div key={group.key} className="space-y-2">
-                      <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        className="flex items-center gap-2 text-left"
+                        onClick={() => setExpandedMainKeys((prev) => toggleId(prev, mainKey))}
+                      >
+                        {mainOpen
+                          ? <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
+                          : <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" />}
                         <Package className="h-3.5 w-3.5 text-muted-foreground" />
                         <span className="text-sm font-semibold">{group.name}</span>
                         <Badge variant="secondary" className="text-[10px]">
-                          {group.rows.length}
+                          {productCount}
                         </Badge>
+                      </button>
+                      {mainOpen && group.sections.map((section) => (
+                      <div key={section.key} className="space-y-2 pl-6">
+                      {section.name ? (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-xs font-medium text-muted-foreground">
+                            产品线 · {section.name}
+                          </span>
+                          <Badge variant="outline" className="text-[10px]">
+                            {section.rows.length}
+                          </Badge>
+                        </div>
+                      ) : (
+                        <div className="text-xs font-medium text-muted-foreground">业务域直属产品</div>
+                      )}
+                      {renderProductTable(section.rows, unit.id)}
                       </div>
-                      <div className="overflow-x-auto rounded-md border">
-                        <Table>
-                          <TableHeader>
-                            <TableRow className="bg-muted/40">
-                              <TableHead>产品</TableHead>
-                              <TableHead className="text-right">结算方式</TableHead>
-                              <TableHead className="text-right">比例 / 金额</TableHead>
-                              <TableHead>生效时间</TableHead>
-                              <TableHead className="text-right">结算奖励</TableHead>
-                              <TableHead>管理/业绩</TableHead>
-                              <TableHead className="text-right">
-                                {selectedMonth} 结算收入
-                              </TableHead>
-                              <TableHead className="text-right">操作</TableHead>
-                            </TableRow>
-                          </TableHeader>
-                          <TableBody>
-                            {group.rows.map(({ product, ups, income }) => (
-                              <TableRow
-                                key={product.id}
-                                className={!ups ? 'bg-amber-50/50' : undefined}
-                              >
-                                <TableCell className="text-sm font-medium">
-                                  <div className="flex flex-wrap items-center gap-1.5">
-                                    <span>{product.name}</span>
-                                    {!ups && (
-                                      <Badge
-                                        variant="outline"
-                                        className="border-amber-300 text-amber-800 text-[10px] px-1.5 py-0"
-                                      >
-                                        未设结算
-                                      </Badge>
-                                    )}
-                                  </div>
-                                </TableCell>
-                                <TableCell className="text-right">
-                                  {ups ? (
-                                    <Badge
-                                      className={
-                                        ups.settlementType === 'percentage'
-                                          ? 'bg-cyan-100 text-cyan-700'
-                                          : 'bg-teal-100 text-teal-700'
-                                      }
-                                    >
-                                      {ups.settlementType === 'percentage' ? '按比例' : '按件固定'}
-                                    </Badge>
-                                  ) : (
-                                    <span className="text-xs text-muted-foreground">未配置</span>
-                                  )}
-                                </TableCell>
-                                <TableCell className="text-right text-sm font-medium">
-                                  {ups
-                                    ? (ups.settlementType === 'percentage'
-                                      ? `${ups.settlementRate}%`
-                                      : `${formatCurrency(ups.settlementAmount || 0)}/件`)
-                                    : (
-                                      <span className="text-muted-foreground">默认 100%</span>
-                                    )}
-                                </TableCell>
-                                <TableCell className="text-xs text-muted-foreground">
-                                  {ups ? formatSettlementPeriod(ups) : '-'}
-                                </TableCell>
-                                <TableCell className="text-right text-sm">
-                                  {ups && (ups.rewardAmount || 0) > 0 ? (
-                                    <span className="text-amber-600">
-                                      +{formatCurrency(ups.rewardAmount || 0)}/件
-                                    </span>
-                                  ) : (
-                                    <span className="text-muted-foreground">-</span>
-                                  )}
-                                </TableCell>
-                                <TableCell>
-                                  <div className="flex flex-col gap-1 items-start">
-                                    {ups?.excludeFromTeamMgmt ? (
-                                      <Badge className="bg-slate-100 text-slate-700 text-[10px]">
-                                        不参与管理提成
-                                      </Badge>
-                                    ) : (
-                                      <span className="text-xs text-muted-foreground">管理提成·参与</span>
-                                    )}
-                                    {ups?.excludeFromPerformance ? (
-                                      <Badge className="bg-orange-100 text-orange-800 text-[10px]">
-                                        不参与业绩汇入
-                                      </Badge>
-                                    ) : (
-                                      <span className="text-xs text-muted-foreground">业绩汇入·参与</span>
-                                    )}
-                                  </div>
-                                </TableCell>
-                                <TableCell className="text-right text-sm font-medium text-cyan-600">
-                                  {income > 0 ? formatCurrency(income) : '-'}
-                                </TableCell>
-                                <TableCell className="text-right">
-                                  {canEdit ? (
-                                    <div className="flex justify-end gap-1">
-                                      <Button
-                                        variant="ghost"
-                                        size="icon"
-                                        onClick={() => onEdit(product.id, unit.id)}
-                                      >
-                                        <Pencil className="h-4 w-4" />
-                                      </Button>
-                                      {ups?.id && (
-                                        <Button
-                                          variant="ghost"
-                                          size="icon"
-                                          onClick={() => onClear(product.id, unit.id)}
-                                        >
-                                          <Trash2 className="h-4 w-4 text-destructive" />
-                                        </Button>
-                                      )}
-                                    </div>
-                                  ) : (
-                                    <span className="text-xs text-muted-foreground">仅查看</span>
-                                  )}
-                                </TableCell>
-                              </TableRow>
-                            ))}
-                          </TableBody>
-                        </Table>
-                      </div>
+                      ))}
                     </div>
-                  ))}
+                    )
+                  })}
                 </div>
               )}
             </CardContent>

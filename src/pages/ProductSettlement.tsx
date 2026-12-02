@@ -42,6 +42,7 @@ import { groupSimilarProducts, loadIgnoredSimilarGroupKeys } from "@/lib/product
 import {
   clearBusinessDomainHierarchy,
   expandDomainSelection,
+  groupByMainDomain,
   loadBusinessDomainHierarchy,
   removeDomainFromHierarchy,
   renameDomainInHierarchy,
@@ -112,6 +113,7 @@ export default function ProductSettlement() {
 
   // ---- 折叠：默认全部收起，点击再展开 ----
   const [expandedSettleProductIds, setExpandedSettleProductIds] = useState<Set<string>>(new Set());
+  const [expandedDisplayMains, setExpandedDisplayMains] = useState<Set<string>>(new Set());
   const [selectedDomainKeys, setSelectedDomainKeys] = useState<string[]>([]);
   const [domainHierarchy, setDomainHierarchy] = useState<BusinessDomainHierarchy>(
     () => loadBusinessDomainHierarchy(),
@@ -181,6 +183,16 @@ export default function ProductSettlement() {
     filteredProducts, expandedDomainKeys, configGapFilter,
     productsMissingSettle,
   ]);
+
+  const productDomainGroups = useMemo(
+    () => groupByMainDomain(
+      settleConfigProducts,
+      (product) => getProductDomainKey(product),
+      (key) => (key === UNCATEGORIZED ? "未分类" : key),
+      domainHierarchy,
+    ),
+    [settleConfigProducts, domainHierarchy],
+  );
 
   // 按单位视角始终可看；按产品需勾选业务域或走缺口速查
   const showProductSettleList =
@@ -681,6 +693,7 @@ export default function ProductSettlement() {
             }
             search={search}
             gapFilter={configGapFilter}
+            domainHierarchy={domainHierarchy}
             onEdit={openSettleEdit}
             onClear={handleSettleClear}
           />
@@ -694,213 +707,255 @@ export default function ProductSettlement() {
           </Card>
         )}
 
-        {settleConfigExpanded && settleViewMode === 'product' && showProductSettleList && settleConfigProducts.map((product: Product) => {
-          const productUnits = getUnitsForProduct(product.id);
-          const isExpanded = expandedSettleProductIds.has(product.id);
-          const configuredUps = productUnits
-            .map((u) => findUps(product.id, u.id))
-            .filter((x): x is NonNullable<typeof x> => Boolean(x));
-          const configuredCount = configuredUps.length;
-          const excludeMgmtCount = configuredUps.filter((u) => u.excludeFromTeamMgmt).length;
-          const excludePerfCount = configuredUps.filter((u) => u.excludeFromPerformance).length;
-          return (
-            <Card key={product.id}>
-              <CardContent className="p-0">
-                <div className="flex items-center gap-3 border-b px-4 py-3">
-                  <button
-                    type="button"
-                    className="flex min-w-0 flex-1 items-center gap-3 text-left"
-                    onClick={() => setExpandedSettleProductIds((prev) => toggleIdInSet(prev, product.id))}
-                  >
-                    {isExpanded
-                      ? <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground" />
-                      : <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />}
-                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/10">
-                      <Package className="h-4 w-4 text-primary" />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <p className="font-medium truncate">{product.name}</p>
-                      <p className="text-xs text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                        <span>
-                          {productUnits.length} 个单位
-                          · 结算已配 {configuredCount}
-                        </span>
-                        {configuredCount === 0 && (
-                          <Badge variant="outline" className="border-amber-300 text-amber-800 text-[10px] px-1.5 py-0">
-                            未设结算
+        {settleConfigExpanded && settleViewMode === 'product' && showProductSettleList && productDomainGroups.map((mainGroup) => {
+          const mainOpen = expandedDisplayMains.has(mainGroup.key);
+          const mainCount = mainGroup.sections.reduce(
+            (n, section) => n + section.items.length,
+            0,
+          );
+          const renderProductCard = (product: Product) => {
+            const productUnits = getUnitsForProduct(product.id);
+            const isExpanded = expandedSettleProductIds.has(product.id);
+            const configuredUps = productUnits
+              .map((u) => findUps(product.id, u.id))
+              .filter((x): x is NonNullable<typeof x> => Boolean(x));
+            const configuredCount = configuredUps.length;
+            const excludeMgmtCount = configuredUps.filter((u) => u.excludeFromTeamMgmt).length;
+            const excludePerfCount = configuredUps.filter((u) => u.excludeFromPerformance).length;
+            return (
+              <Card key={product.id}>
+                <CardContent className="p-0">
+                  <div className="flex items-center gap-3 border-b px-4 py-3">
+                    <button
+                      type="button"
+                      className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                      onClick={() => setExpandedSettleProductIds((prev) => toggleIdInSet(prev, product.id))}
+                    >
+                      {isExpanded
+                        ? <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground" />
+                        : <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />}
+                      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/10">
+                        <Package className="h-4 w-4 text-primary" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="font-medium truncate">{product.name}</p>
+                        <p className="text-xs text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                          <span>
+                            {productUnits.length} 个单位
+                            · 结算已配 {configuredCount}
+                          </span>
+                          {configuredCount === 0 && (
+                            <Badge variant="outline" className="border-amber-300 text-amber-800 text-[10px] px-1.5 py-0">
+                              未设结算
+                            </Badge>
+                          )}
+                        </p>
+                      </div>
+                    </button>
+                    {(excludeMgmtCount > 0 || excludePerfCount > 0) && (
+                      <div className="flex max-w-[240px] flex-wrap items-center justify-end gap-1.5">
+                        {excludeMgmtCount > 0 && (
+                          <Badge
+                            className="bg-slate-100 text-slate-700 text-[10px]"
+                            title={
+                              excludeMgmtCount === configuredCount
+                                ? '全部已配单位不参与管理提成'
+                                : `${excludeMgmtCount}/${configuredCount} 个单位不参与管理提成`
+                            }
+                          >
+                            不参与管理提成
+                            {excludeMgmtCount < configuredCount
+                              ? ` ${excludeMgmtCount}/${configuredCount}`
+                              : ''}
                           </Badge>
                         )}
-                      </p>
-                    </div>
-                  </button>
-                  {(excludeMgmtCount > 0 || excludePerfCount > 0) && (
-                    <div className="flex max-w-[240px] flex-wrap items-center justify-end gap-1.5">
-                      {excludeMgmtCount > 0 && (
-                        <Badge
-                          className="bg-slate-100 text-slate-700 text-[10px]"
-                          title={
-                            excludeMgmtCount === configuredCount
-                              ? '全部已配单位不参与管理提成'
-                              : `${excludeMgmtCount}/${configuredCount} 个单位不参与管理提成`
-                          }
-                        >
-                          不参与管理提成
-                          {excludeMgmtCount < configuredCount
-                            ? ` ${excludeMgmtCount}/${configuredCount}`
-                            : ''}
-                        </Badge>
-                      )}
-                      {excludePerfCount > 0 && (
-                        <Badge
-                          className="bg-orange-100 text-orange-800 text-[10px]"
-                          title={
-                            excludePerfCount === configuredCount
-                              ? '全部已配单位不参与业绩汇入'
-                              : `${excludePerfCount}/${configuredCount} 个单位不参与业绩汇入`
-                          }
-                        >
-                          不参与业绩汇入
-                          {excludePerfCount < configuredCount
-                            ? ` ${excludePerfCount}/${configuredCount}`
-                            : ''}
-                        </Badge>
-                      )}
-                    </div>
-                  )}
-                  <div
-                    className="shrink-0"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    <MProductDomainSelect
-                      product={product}
-                      domainOptions={domainOptions}
-                      canEdit={canEdit}
-                      onChange={(category) =>
-                        handleUpdateProductCategory(product.id, category)
-                      }
-                    />
-                  </div>
-                  {canEdit && productUnits.length > 0 && (
-                    <Button
-                      variant="outline"
-                      size="sm"
+                        {excludePerfCount > 0 && (
+                          <Badge
+                            className="bg-orange-100 text-orange-800 text-[10px]"
+                            title={
+                              excludePerfCount === configuredCount
+                                ? '全部已配单位不参与业绩汇入'
+                                : `${excludePerfCount}/${configuredCount} 个单位不参与业绩汇入`
+                            }
+                          >
+                            不参与业绩汇入
+                            {excludePerfCount < configuredCount
+                              ? ` ${excludePerfCount}/${configuredCount}`
+                              : ''}
+                          </Badge>
+                        )}
+                      </div>
+                    )}
+                    <div
                       className="shrink-0"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        openBatchSettle(product.id);
-                      }}
+                      onClick={(e) => e.stopPropagation()}
                     >
-                      <Layers className="mr-1.5 h-3.5 w-3.5" />批量设置全部单位</Button>
-                  )}
-                </div>
-                {isExpanded && (
-                  <div className="overflow-x-auto">
-                    <Table>
-                      <TableHeader>
-                        <TableRow className="bg-muted/40">
-                          <TableHead>销售单位</TableHead>
-                          <TableHead className="text-right">结算方式</TableHead>
-                          <TableHead className="text-right">结算比例 / 金额</TableHead>
-                          <TableHead>生效时间</TableHead>
-                          <TableHead className="text-right">结算奖励</TableHead>
-                          <TableHead>管理/业绩</TableHead>
-                          <TableHead className="text-right">{selectedMonth} 结算收入</TableHead>
-                          <TableHead className="text-right">操作</TableHead>
-                        </TableRow>
-                      </TableHeader>
-                      <TableBody>
-                        {productUnits.map((unit: SalesUnit) => {
-                          const ups = findUps(product.id, unit.id);
-                          const income = calcUnitIncome(product.id, unit.id);
-                          return (
-                            <TableRow key={unit.id}>
-                              <TableCell className="text-sm font-medium">{unit.name}</TableCell>
-                              <TableCell className="text-right">
-                                {ups ? (
-                                  <Badge className={ups.settlementType === "percentage" ? "bg-cyan-100 text-cyan-700" : "bg-teal-100 text-teal-700"}>
-                                    {ups.settlementType === "percentage" ? "按比例" : "按件固定"}
-                                  </Badge>
-                                ) : (
-                                  <span className="text-xs text-muted-foreground">未配置（按全额）</span>
-                                )}
-                              </TableCell>
-                              <TableCell className="text-right text-sm">
-                                {ups ? (
-                                  ups.settlementType === "percentage"
-                                    ? `${ups.settlementRate}%`
-                                    : `${formatCurrency(ups.settlementAmount || 0)}/件`
-                                ) : (
-                                  <span className="text-muted-foreground">100%</span>
-                                )}
-                              </TableCell>
-                              <TableCell className="text-xs text-muted-foreground">
-                                {ups ? formatSettlementPeriod(ups) : "-"}
-                              </TableCell>
-                              <TableCell className="text-right text-sm">
-                                {ups && (ups.rewardAmount || 0) > 0 ? (
-                                  <span className="text-amber-600">
-                                    +{formatCurrency(ups.rewardAmount || 0)}/件
-                                  </span>
-                                ) : (
-                                  <span className="text-muted-foreground">-</span>
-                                )}
-                              </TableCell>
-                              <TableCell>
-                                <div className="flex flex-col gap-1 items-start">
-                                  {ups?.excludeFromTeamMgmt ? (
-                                    <Badge className="bg-slate-100 text-slate-700 text-[10px]">不参与管理提成</Badge>
+                      <MProductDomainSelect
+                        product={product}
+                        domainOptions={domainOptions}
+                        canEdit={canEdit}
+                        onChange={(category) =>
+                          handleUpdateProductCategory(product.id, category)
+                        }
+                      />
+                    </div>
+                    {canEdit && productUnits.length > 0 && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="shrink-0"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openBatchSettle(product.id);
+                        }}
+                      >
+                        <Layers className="mr-1.5 h-3.5 w-3.5" />批量设置全部单位</Button>
+                    )}
+                  </div>
+                  {isExpanded && (
+                    <div className="overflow-x-auto">
+                      <Table>
+                        <TableHeader>
+                          <TableRow className="bg-muted/40">
+                            <TableHead>销售单位</TableHead>
+                            <TableHead className="text-right">结算方式</TableHead>
+                            <TableHead className="text-right">结算比例 / 金额</TableHead>
+                            <TableHead>生效时间</TableHead>
+                            <TableHead className="text-right">结算奖励</TableHead>
+                            <TableHead>管理/业绩</TableHead>
+                            <TableHead className="text-right">{selectedMonth} 结算收入</TableHead>
+                            <TableHead className="text-right">操作</TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          {productUnits.map((unit: SalesUnit) => {
+                            const ups = findUps(product.id, unit.id);
+                            const income = calcUnitIncome(product.id, unit.id);
+                            return (
+                              <TableRow key={unit.id}>
+                                <TableCell className="text-sm font-medium">{unit.name}</TableCell>
+                                <TableCell className="text-right">
+                                  {ups ? (
+                                    <Badge className={ups.settlementType === "percentage" ? "bg-cyan-100 text-cyan-700" : "bg-teal-100 text-teal-700"}>
+                                      {ups.settlementType === "percentage" ? "按比例" : "按件固定"}
+                                    </Badge>
                                   ) : (
-                                    <span className="text-xs text-muted-foreground">管理提成·参与</span>
+                                    <span className="text-xs text-muted-foreground">未配置（按全额）</span>
                                   )}
-                                  {ups?.excludeFromPerformance ? (
-                                    <Badge className="bg-orange-100 text-orange-800 text-[10px]">不参与业绩汇入</Badge>
+                                </TableCell>
+                                <TableCell className="text-right text-sm">
+                                  {ups ? (
+                                    ups.settlementType === "percentage"
+                                      ? `${ups.settlementRate}%`
+                                      : `${formatCurrency(ups.settlementAmount || 0)}/件`
                                   ) : (
-                                    <span className="text-xs text-muted-foreground">业绩汇入·参与</span>
+                                    <span className="text-muted-foreground">100%</span>
                                   )}
-                                </div>
-                              </TableCell>
-                              <TableCell className="text-right text-sm font-medium text-cyan-600">
-                                {income > 0 ? formatCurrency(income) : "-"}
-                              </TableCell>
-                              <TableCell className="text-right">
-                                {canEdit ? (
-                                  <div className="flex justify-end gap-1">
-                                    <Button variant="ghost" size="icon" onClick={() => {
-                                      setExpandedSettleProductIds((prev) => new Set(prev).add(product.id));
-                                      openSettleEdit(product.id, unit.id);
-                                    }}>
-                                      <Pencil className="h-4 w-4" />
-                                    </Button>
-                                    {ups?.id && (
-                                      <Button
-                                        variant="ghost"
-                                        size="icon"
-                                        onClick={() => handleSettleClear(product.id, unit.id)}
-                                      >
-                                        <Trash2 className="h-4 w-4 text-destructive" />
-                                      </Button>
+                                </TableCell>
+                                <TableCell className="text-xs text-muted-foreground">
+                                  {ups ? formatSettlementPeriod(ups) : "-"}
+                                </TableCell>
+                                <TableCell className="text-right text-sm">
+                                  {ups && (ups.rewardAmount || 0) > 0 ? (
+                                    <span className="text-amber-600">
+                                      +{formatCurrency(ups.rewardAmount || 0)}/件
+                                    </span>
+                                  ) : (
+                                    <span className="text-muted-foreground">-</span>
+                                  )}
+                                </TableCell>
+                                <TableCell>
+                                  <div className="flex flex-col gap-1 items-start">
+                                    {ups?.excludeFromTeamMgmt ? (
+                                      <Badge className="bg-slate-100 text-slate-700 text-[10px]">不参与管理提成</Badge>
+                                    ) : (
+                                      <span className="text-xs text-muted-foreground">管理提成·参与</span>
+                                    )}
+                                    {ups?.excludeFromPerformance ? (
+                                      <Badge className="bg-orange-100 text-orange-800 text-[10px]">不参与业绩汇入</Badge>
+                                    ) : (
+                                      <span className="text-xs text-muted-foreground">业绩汇入·参与</span>
                                     )}
                                   </div>
-                                ) : (
-                                  <span className="text-xs text-muted-foreground">仅查看</span>
-                                )}
+                                </TableCell>
+                                <TableCell className="text-right text-sm font-medium text-cyan-600">
+                                  {income > 0 ? formatCurrency(income) : "-"}
+                                </TableCell>
+                                <TableCell className="text-right">
+                                  {canEdit ? (
+                                    <div className="flex justify-end gap-1">
+                                      <Button variant="ghost" size="icon" onClick={() => {
+                                        setExpandedSettleProductIds((prev) => new Set(prev).add(product.id));
+                                        openSettleEdit(product.id, unit.id);
+                                      }}>
+                                        <Pencil className="h-4 w-4" />
+                                      </Button>
+                                      {ups?.id && (
+                                        <Button
+                                          variant="ghost"
+                                          size="icon"
+                                          onClick={() => handleSettleClear(product.id, unit.id)}
+                                        >
+                                          <Trash2 className="h-4 w-4 text-destructive" />
+                                        </Button>
+                                      )}
+                                    </div>
+                                  ) : (
+                                    <span className="text-xs text-muted-foreground">仅查看</span>
+                                  )}
+                                </TableCell>
+                              </TableRow>
+                            );
+                          })}
+                          {productUnits.length === 0 && (
+                            <TableRow>
+                              <TableCell colSpan={8} className="text-center py-6 text-muted-foreground">
+                                暂无销售单位，请先在「销售单位」中录入
                               </TableCell>
                             </TableRow>
-                          );
-                        })}
-                        {productUnits.length === 0 && (
-                          <TableRow>
-                            <TableCell colSpan={8} className="text-center py-6 text-muted-foreground">
-                              暂无销售单位，请先在「销售单位」中录入
-                            </TableCell>
-                          </TableRow>
-                        )}
-                      </TableBody>
-                    </Table>
-                  </div>
+                          )}
+                        </TableBody>
+                      </Table>
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+            );
+          };
+          return (
+            <div key={mainGroup.key} className="space-y-2">
+              <button
+                type="button"
+                className="flex w-full items-center gap-2 rounded-md border bg-muted/30 px-3 py-2 text-left"
+                onClick={() => setExpandedDisplayMains((prev) => toggleIdInSet(prev, mainGroup.key))}
+              >
+                {mainOpen
+                  ? <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground" />
+                  : <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />}
+                <span className="font-medium">{mainGroup.name}</span>
+                <Badge variant="secondary">{mainCount}</Badge>
+                {mainGroup.hasChildren && !mainOpen && (
+                  <span className="text-xs text-muted-foreground">点击查看产品线与产品</span>
                 )}
-              </CardContent>
-            </Card>
+              </button>
+              {mainOpen && mainGroup.sections.map((section) => (
+                  <div key={section.key} className="space-y-2 pl-4">
+                    {section.name ? (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-medium text-muted-foreground">
+                          产品线 · {section.name}
+                        </span>
+                        <Badge variant="outline" className="text-[10px]">
+                          {section.items.length}
+                        </Badge>
+                      </div>
+                    ) : (
+                      <div className="text-sm font-medium text-muted-foreground">业务域直属产品</div>
+                    )}
+                    {section.items.map((product: Product) => renderProductCard(product))}
+                  </div>
+              ))}
+            </div>
           );
         })}
         {settleConfigExpanded && settleViewMode === 'product' && showProductSettleList
