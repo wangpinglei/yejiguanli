@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { Product, SalesRecord, UnitProductSettlement } from '@/types'
 import { formatCurrency } from '@/lib/format'
 import { calcSaleSettlementIncome } from '@/lib/settlement'
@@ -117,8 +117,9 @@ export default function MBusinessDomainSection({
   const [selectedDomainKeysInner, setSelectedDomainKeysInner] = useState<string[]>([])
   const [productPickOpen, setProductPickOpen] = useState(false)
   const [pickedProductIds, setPickedProductIds] = useState<string[]>([])
-  const [childAssignParent, setChildAssignParent] = useState<string | null>(null)
-  const [childAssignDraft, setChildAssignDraft] = useState<string[]>([])
+  /** 主产品（主业务域）：其下勾选的二级目录来自已有业务域 */
+  const [mainDomain, setMainDomain] = useState('')
+  const [secondaryDraft, setSecondaryDraft] = useState<string[]>([])
 
   const isDomainSelectionControlled = selectedDomainKeysProp !== undefined
   const selectedDomainKeys = isDomainSelectionControlled
@@ -366,6 +367,14 @@ export default function MBusinessDomainSection({
     setIsDomainEditMode((v) => !v)
   }
 
+  useEffect(() => {
+    if (!mainDomain) {
+      setSecondaryDraft([])
+      return
+    }
+    setSecondaryDraft([...(domainHierarchy[mainDomain] || [])])
+  }, [mainDomain, domainHierarchy])
+
   function openBatchAssign(onlyUncategorized = false) {
     setBatchDomain(domainOptions[0] || '')
     setBatchOnlyUncategorized(onlyUncategorized)
@@ -403,31 +412,20 @@ export default function MBusinessDomainSection({
     })
   }
 
-  function openChildAssign(parentKey: string, parentName: string) {
-    if (parentKey === UNCATEGORIZED) return
-    setChildAssignParent(parentName)
-    setChildAssignDraft([...(domainHierarchy[parentName] || [])])
-  }
-
-  function toggleChildAssignDraft(name: string) {
-    setChildAssignDraft((prev) =>
+  function toggleSecondaryDraft(name: string) {
+    setSecondaryDraft((prev) =>
       prev.includes(name) ? prev.filter((x) => x !== name) : [...prev, name],
     )
   }
 
-  function handleSaveChildAssign() {
-    if (!childAssignParent || !onDomainHierarchyChange) {
-      setChildAssignParent(null)
+  function handleSaveSecondary() {
+    if (!mainDomain || !onDomainHierarchyChange) {
+      alert('请先选择主产品（主业务域）')
       return
     }
-    const next = setParentChildren(
-      childAssignParent,
-      childAssignDraft,
-      domainHierarchy,
+    onDomainHierarchyChange(
+      setParentChildren(mainDomain, secondaryDraft, domainHierarchy),
     )
-    onDomainHierarchyChange(next)
-    setChildAssignParent(null)
-    setChildAssignDraft([])
   }
 
   function toggleAllDomains() {
@@ -483,87 +481,165 @@ export default function MBusinessDomainSection({
   return (
     <div className="mb-8 space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
+        <div className="min-w-0 flex-1">
           <h3 className="text-base font-semibold flex items-center gap-2">
             <Tags className="h-4 w-4 text-teal-700" />
             业务域分类与汇总
           </h3>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            勾选业务域可组合查看汇总；编辑模式下可为父域「勾选子属」（不改产品分类，仅勾选父域时一并包含子域）
+          <p className="text-xs text-muted-foreground mt-1 leading-relaxed">
+            先选主产品（主业务域），再勾选其下二级目录；二级目录从已有业务域带入。表格勾选用于下方结算。
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
-          {summaries.length > 0 && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={openProductPick}
-              disabled={selectedDomainKeys.length === 0}
-            >
-              <CheckSquare className="mr-1.5 h-3.5 w-3.5" />
-              组合多选产品
-            </Button>
-          )}
-          {canEdit && uncategorizedProducts.length > 0 && (
-            <Button
-              variant="outline"
-              size="sm"
-              className="border-amber-300 text-amber-800 hover:bg-amber-50"
-              onClick={() => openBatchAssign(true)}
-            >
-              <Filter className="mr-1.5 h-3.5 w-3.5" />
-              查阅未分类（{uncategorizedProducts.length}）
-            </Button>
-          )}
-          {canEdit && products.length > 0 && (
-            <Button variant="outline" size="sm" onClick={() => openBatchAssign(false)}>
-              <CheckSquare className="mr-1.5 h-3.5 w-3.5" />
-              勾选产品归入业务域
-            </Button>
-          )}
-        </div>
-      </div>
-
-      {canEdit && (
-        <div className="flex flex-wrap items-end gap-2 rounded-lg border bg-muted/20 p-3">
-          <div className="space-y-1 min-w-[180px] flex-1">
-            <Label className="text-xs">新增业务域名称</Label>
-            <Input
-              value={newDomain}
-              onChange={(e) => setNewDomain(e.target.value)}
-              placeholder="例如：教育 / 医疗 / 政务"
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') handleAddDomain()
-              }}
-            />
-          </div>
-          <Button type="button" variant="secondary" onClick={handleAddDomain} disabled={saving}>
-            <Plus className="mr-1 h-3.5 w-3.5" />
-            添加
-          </Button>
+        {canEdit && (
           <Button
             type="button"
             variant={isDomainEditMode ? 'default' : 'outline'}
+            size="sm"
             onClick={handleToggleDomainEditMode}
             disabled={saving}
           >
-            <Pencil className="mr-1 h-3.5 w-3.5" />
-            {isDomainEditMode ? '完成编辑' : '编辑业务域'}
+            <Pencil className="mr-1.5 h-3.5 w-3.5" />
+            {isDomainEditMode ? '完成管理' : '管理业务域'}
           </Button>
-          {isDomainEditMode && domainOptions.length > 0 && onClearAllDomains && (
-            <Button
-              type="button"
-              variant="outline"
-              className="text-destructive border-destructive/30"
-              onClick={handleClearAllDomains}
-              disabled={saving}
-            >
-              <Eraser className="mr-1 h-3.5 w-3.5" />
-              清空全部
-            </Button>
-          )}
-          {domainOptions.length > 0 && (
-            <div className="w-full flex flex-wrap gap-1.5 pt-1">
+        )}
+      </div>
+
+      {canEdit && onDomainHierarchyChange && (
+        <Card>
+          <CardContent className="space-y-3 p-4">
+            <div className="flex flex-wrap items-end gap-3">
+              <div className="min-w-[220px] flex-1 space-y-1">
+                <Label className="text-xs">主产品（主业务域）</Label>
+                <Select
+                  value={mainDomain || undefined}
+                  onValueChange={setMainDomain}
+                >
+                  <SelectTrigger className="h-9">
+                    <SelectValue placeholder="选择已有业务域作为主产品" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {domainOptions.map((d) => (
+                      <SelectItem key={d} value={d}>{d}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                disabled={!mainDomain || saving}
+                onClick={handleSaveSecondary}
+              >
+                保存二级目录
+              </Button>
+            </div>
+            {mainDomain ? (
+              <div className="space-y-2">
+                <p className="text-xs text-muted-foreground">
+                  在「{mainDomain}」下勾选二级目录（来自已归档业务域，不新建名称）
+                </p>
+                <div className="grid max-h-52 gap-1 overflow-y-auto sm:grid-cols-2">
+                  {domainOptions.filter((d) => d !== mainDomain).map((d) => (
+                    <label
+                      key={d}
+                      className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 hover:bg-muted/50"
+                    >
+                      <Checkbox
+                        checked={secondaryDraft.includes(d)}
+                        onCheckedChange={() => toggleSecondaryDraft(d)}
+                      />
+                      <span className="text-sm">{d}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <p className="text-xs text-muted-foreground">
+                请先选择主产品，再勾选要挂在其下的已有业务域。
+              </p>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
+      {canEdit && isDomainEditMode && (
+        <Card className="border-dashed bg-muted/15">
+          <CardContent className="space-y-4 p-4">
+            <p className="text-sm font-medium text-foreground">业务域管理</p>
+            <div className="grid gap-4 lg:grid-cols-2">
+              <div className="space-y-2 rounded-md border bg-background p-3">
+                <p className="text-xs font-medium text-muted-foreground">1 · 名称</p>
+                <div className="flex gap-2">
+                  <Input
+                    className="h-8 text-sm"
+                    value={newDomain}
+                    onChange={(e) => setNewDomain(e.target.value)}
+                    placeholder="新业务域名称（您确认后添加）"
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') handleAddDomain()
+                    }}
+                  />
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    className="shrink-0"
+                    onClick={handleAddDomain}
+                    disabled={saving}
+                  >
+                    <Plus className="mr-1 h-3.5 w-3.5" />
+                    添加
+                  </Button>
+                </div>
+                {domainOptions.length > 0 && onClearAllDomains && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-7 text-xs text-destructive border-destructive/30"
+                    onClick={handleClearAllDomains}
+                    disabled={saving}
+                  >
+                    <Eraser className="mr-1 h-3 w-3" />
+                    清空全部域名
+                  </Button>
+                )}
+              </div>
+              <div className="space-y-2 rounded-md border bg-background p-3">
+                <p className="text-xs font-medium text-muted-foreground">2 · 产品归类</p>
+                <p className="text-[11px] text-muted-foreground leading-snug">
+                  把产品的「分类」设为某一业务域（会写入产品档案）。
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {products.length > 0 && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="h-8"
+                      onClick={() => openBatchAssign(false)}
+                    >
+                      勾选产品并归入…
+                    </Button>
+                  )}
+                  {uncategorizedProducts.length > 0 && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="h-8 border-amber-300 text-amber-900"
+                      onClick={() => openBatchAssign(true)}
+                    >
+                      未分类产品（{uncategorizedProducts.length}）
+                    </Button>
+                  )}
+                </div>
+              </div>
+            </div>
+            {domainOptions.length > 0 && (
+              <div className="space-y-1.5">
+                <p className="text-xs text-muted-foreground">已登记业务域（点名称改名，× 删除）</p>
+                <div className="flex flex-wrap gap-1.5">
               {domainOptions.map((d) => (
                 isDomainEditMode && editingDomain === d ? (
                   <div
@@ -649,20 +725,40 @@ export default function MBusinessDomainSection({
                   </Badge>
                 )
               ))}
-            </div>
-          )}
-          {isDomainEditMode && (
-            <p className="w-full text-xs text-muted-foreground pt-0.5">
-              编辑模式下可改名、删除业务域；在表格父域行点「勾选子属」从现有域名中勾选确认（不自动新建名称）
-            </p>
-          )}
-        </div>
+                </div>
+              </div>
+            )}
+          </CardContent>
+        </Card>
       )}
 
       {selectedDomainKeys.length > 0 && (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-4 rounded-lg border border-teal-200 bg-teal-50/40 p-3">
+        <div className="rounded-lg border border-teal-200 bg-teal-50/40 p-3 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs text-teal-900">
+              已选 {selectedDomainKeys.length} 个业务域
+              {domainKeysForProducts.length > selectedDomainKeys.length && (
+                <span className="text-muted-foreground">
+                  （含子属展开后 {domainKeysForProducts.length} 个）
+                </span>
+              )}
+              ，用于下方结算配置
+            </p>
+            {summaries.length > 0 && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-7 text-xs text-teal-800"
+                onClick={openProductPick}
+              >
+                按产品细选汇总
+              </Button>
+            )}
+          </div>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
           <div>
-            <p className="text-xs text-muted-foreground">已选业务域</p>
+            <p className="text-xs text-muted-foreground">勾选项</p>
             <p className="text-lg font-semibold text-teal-800">
               {selectedDomainKeys.length} 个
             </p>
@@ -683,6 +779,7 @@ export default function MBusinessDomainSection({
               {formatCurrency(selectedDomainTotal.settlementIncome)}
             </p>
           </div>
+        </div>
         </div>
       )}
 
@@ -758,22 +855,6 @@ export default function MBusinessDomainSection({
                             含 {children.length} 个子属
                           </span>
                         )}
-                        {isDomainEditMode
-                          && canEdit
-                          && onDomainHierarchyChange
-                          && row.key !== UNCATEGORIZED
-                          && depth === 0 && (
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            className="h-6 px-1.5 text-[11px]"
-                            disabled={saving}
-                            onClick={() => openChildAssign(row.key, row.name)}
-                          >
-                            勾选子属
-                          </Button>
-                        )}
                       </div>
                     </TableCell>
                     <TableCell className="text-right">{row.productCount}</TableCell>
@@ -822,81 +903,10 @@ export default function MBusinessDomainSection({
         </CardContent>
       </Card>
 
-      <Dialog
-        open={!!childAssignParent}
-        onOpenChange={(open) => {
-          if (!open) {
-            setChildAssignParent(null)
-            setChildAssignDraft([])
-          }
-        }}
-      >
-        <DialogContent className="max-w-lg max-h-[85vh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>勾选子属业务域</DialogTitle>
-          </DialogHeader>
-          <div className="space-y-3 py-2">
-            <p className="text-sm text-muted-foreground">
-              父域：<strong className="text-foreground">{childAssignParent}</strong>
-              <br />
-              仅从下列已有业务域中勾选；确认后归入该父域下展示，产品上的业务域名称不变。
-            </p>
-            <div className="max-h-64 space-y-1 overflow-y-auto rounded-md border p-2">
-              {domainOptions
-                .filter((d) => d !== childAssignParent)
-                .map((d) => {
-                  const otherParent = childToParent.get(d)
-                  const checked = childAssignDraft.includes(d)
-                  return (
-                    <label
-                      key={d}
-                      className="flex cursor-pointer items-start gap-2 rounded px-2 py-1.5 hover:bg-muted/50"
-                    >
-                      <Checkbox
-                        checked={checked}
-                        onCheckedChange={() => toggleChildAssignDraft(d)}
-                        className="mt-0.5"
-                      />
-                      <span className="text-sm leading-snug">
-                        {d}
-                        {otherParent && otherParent !== childAssignParent && (
-                          <span className="block text-[11px] text-amber-700">
-                            当前挂在「{otherParent}」下，保存后将改挂到本父域
-                          </span>
-                        )}
-                      </span>
-                    </label>
-                  )
-                })}
-              {domainOptions.filter((d) => d !== childAssignParent).length === 0 && (
-                <p className="py-4 text-center text-sm text-muted-foreground">
-                  暂无其它业务域可选
-                </p>
-              )}
-            </div>
-          </div>
-          <DialogFooter>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => {
-                setChildAssignParent(null)
-                setChildAssignDraft([])
-              }}
-            >
-              取消
-            </Button>
-            <Button type="button" onClick={handleSaveChildAssign} disabled={saving}>
-              确认归入
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
       <Dialog open={productPickOpen} onOpenChange={setProductPickOpen}>
         <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>组合多选产品 · 查看汇总</DialogTitle>
+            <DialogTitle>按产品细选 · 查看汇总</DialogTitle>
           </DialogHeader>
           <div className="space-y-4 py-2">
             <p className="text-xs text-muted-foreground">
