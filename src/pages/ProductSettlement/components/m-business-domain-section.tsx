@@ -126,6 +126,8 @@ export default function MBusinessDomainSection({
   const [mainDomainOrigin, setMainDomainOrigin] = useState('')
   const [secondaryDraft, setSecondaryDraft] = useState<string[]>([])
   const [newProductLine, setNewProductLine] = useState('')
+  const [activeProductLine, setActiveProductLine] = useState('')
+  const [lineProductDraft, setLineProductDraft] = useState<Record<string, string[]>>({})
 
   function toggleProductLineProducts(key: string) {
     setExpandedProductLineKeys((prev) => {
@@ -413,12 +415,25 @@ export default function MBusinessDomainSection({
     setIsDomainEditMode((v) => !v)
   }
 
+  function buildLineProductDraft(lines: string[]): Record<string, string[]> {
+    const draft: Record<string, string[]> = {}
+    for (const line of lines) {
+      draft[line] = products
+        .filter((p) => getProductDomainKey(p) === line)
+        .map((p) => p.id)
+    }
+    return draft
+  }
+
   function openCreateMain(existingName = '') {
     const name = existingName.trim()
+    const lines = name ? [...(domainHierarchy[name] || [])] : []
     setMainDomainOrigin(name)
     setMainDomain(name)
-    setSecondaryDraft(name ? [...(domainHierarchy[name] || [])] : [])
+    setSecondaryDraft(lines)
     setNewProductLine('')
+    setLineProductDraft(buildLineProductDraft(lines))
+    setActiveProductLine(lines[0] || '')
     setCreateMainOpen(true)
   }
 
@@ -460,9 +475,25 @@ export default function MBusinessDomainSection({
   }
 
   function toggleSecondaryDraft(name: string) {
-    setSecondaryDraft((prev) =>
-      prev.includes(name) ? prev.filter((x) => x !== name) : [...prev, name],
-    )
+    setSecondaryDraft((prev) => {
+      if (prev.includes(name)) {
+        setLineProductDraft((draft) => {
+          const next = { ...draft }
+          delete next[name]
+          return next
+        })
+        setActiveProductLine((cur) => (cur === name ? '' : cur))
+        return prev.filter((x) => x !== name)
+      }
+      setLineProductDraft((draft) => ({
+        ...draft,
+        [name]: draft[name] || products
+          .filter((p) => getProductDomainKey(p) === name)
+          .map((p) => p.id),
+      }))
+      setActiveProductLine(name)
+      return [...prev, name]
+    })
   }
 
   function addProductLineToDraft() {
@@ -472,11 +503,47 @@ export default function MBusinessDomainSection({
       alert('产品线名称不能与业务域相同')
       return
     }
-    setSecondaryDraft((prev) => (prev.includes(line) ? prev : [...prev, line]))
+    if (secondaryDraft.includes(line)) {
+      setActiveProductLine(line)
+      setNewProductLine('')
+      return
+    }
+    setSecondaryDraft((prev) => [...prev, line])
+    setLineProductDraft((draft) => ({
+      ...draft,
+      [line]: products
+        .filter((p) => getProductDomainKey(p) === line)
+        .map((p) => p.id),
+    }))
+    setActiveProductLine(line)
     setNewProductLine('')
   }
 
-  function handleCreateMain() {
+  function toggleLineProduct(productId: string) {
+    const line = activeProductLine.trim()
+    if (!line) return
+    setLineProductDraft((prev) => {
+      const list = prev[line] || []
+      const nextList = list.includes(productId)
+        ? list.filter((id) => id !== productId)
+        : [...list, productId]
+      return { ...prev, [line]: nextList }
+    })
+  }
+
+  function toggleAllLineProducts() {
+    const line = activeProductLine.trim()
+    if (!line) return
+    const allIds = products.map((p) => p.id)
+    const selected = lineProductDraft[line] || []
+    const allSelected = allIds.length > 0 && allIds.every((id) => selected.includes(id))
+    setLineProductDraft((prev) => ({
+      ...prev,
+      [line]: allSelected ? [] : allIds,
+    }))
+  }
+
+  async function handleCreateMain() {
     const name = mainDomain.trim()
     if (!name) {
       alert('请填写业务域名称')
@@ -486,16 +553,39 @@ export default function MBusinessDomainSection({
       alert('业务域不能同时当作自己的产品线')
       return
     }
-    if (!domainOptions.includes(name)) onAddDomain?.(name)
-    for (const line of secondaryDraft) {
-      if (!domainOptions.includes(line) && line !== name) onAddDomain?.(line)
+    if (secondaryDraft.length === 0) {
+      alert('请至少添加一条产品线')
+      return
     }
-    const base = mainDomainOrigin && mainDomainOrigin !== name
-      ? removeDomainFromHierarchy(domainHierarchy, mainDomainOrigin)
-      : domainHierarchy
-    const next = setParentChildren(name, secondaryDraft, base)
-    onDomainHierarchyChange?.(next)
-    setCreateMainOpen(false)
+    setSaving(true)
+    try {
+      if (!domainOptions.includes(name)) onAddDomain?.(name)
+      for (const line of secondaryDraft) {
+        if (!domainOptions.includes(line) && line !== name) onAddDomain?.(line)
+      }
+      const base = mainDomainOrigin && mainDomainOrigin !== name
+        ? removeDomainFromHierarchy(domainHierarchy, mainDomainOrigin)
+        : domainHierarchy
+      const next = setParentChildren(name, secondaryDraft, base)
+      onDomainHierarchyChange?.(next)
+
+      // 把勾选的产品直接归入对应产品线
+      for (const line of secondaryDraft) {
+        const ids = lineProductDraft[line] || []
+        for (const id of ids) {
+          const product = products.find((p) => p.id === id)
+          if (!product) continue
+          if (getProductDomainKey(product) === line) continue
+          await onUpdateCategory(id, line)
+        }
+      }
+      setCreateMainOpen(false)
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : '未知错误'
+      alert('保存失败: ' + msg)
+    } finally {
+      setSaving(false)
+    }
   }
 
   function toggleAllDomains() {
@@ -557,7 +647,7 @@ export default function MBusinessDomainSection({
             业务域分类与汇总
           </h3>
           <p className="text-xs text-muted-foreground mt-1 leading-relaxed">
-            结构：业务域 → 产品线 → 产品。点开业务域看产品线，再点产品线名称或产品数可查看具体产品。
+            编辑业务域：选产品线，再勾选产品归入该产品线。点开业务域看产品线，再点产品线看产品。
           </p>
         </div>
         {canEdit && (
@@ -1049,30 +1139,30 @@ export default function MBusinessDomainSection({
         </CardContent>
       </Card>
 
-      <Dialog open={createMainOpen} onOpenChange={setCreateMainOpen}>
-        <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
+      <Dialog open={createMainOpen} onOpenChange={(open) => !saving && setCreateMainOpen(open)}>
+        <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>{mainDomainOrigin ? '编辑业务域' : '创建业务域'}</DialogTitle>
           </DialogHeader>
           <div className="space-y-4 py-2">
             <div className="space-y-1">
-              <Label className="text-xs">业务域名称</Label>
+              <Label className="text-xs">1. 业务域</Label>
               <Input
                 value={mainDomain}
                 onChange={(e) => setMainDomain(e.target.value)}
-                placeholder="例如：柜柜业务域"
+                placeholder="例如：测量"
+                disabled={saving}
               />
             </div>
+
             <div className="space-y-2">
-              <Label className="text-xs">产品线</Label>
-              <p className="text-xs text-muted-foreground">
-                直接填写添加；第三层是销售订单里的产品，创建后把产品归到对应产品线即可。
-              </p>
+              <Label className="text-xs">2. 选择产品线</Label>
               <div className="flex gap-2">
                 <Input
                   value={newProductLine}
                   onChange={(e) => setNewProductLine(e.target.value)}
-                  placeholder="输入产品线名称，如：小渲风"
+                  placeholder="输入产品线，如：测量大师"
+                  disabled={saving}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') {
                       e.preventDefault()
@@ -1080,35 +1170,58 @@ export default function MBusinessDomainSection({
                     }
                   }}
                 />
-                <Button type="button" variant="outline" onClick={addProductLineToDraft}>
+                <Button type="button" variant="outline" onClick={addProductLineToDraft} disabled={saving}>
                   添加
                 </Button>
               </div>
-              {secondaryDraft.length > 0 && (
-                <div className="flex flex-wrap gap-1.5 rounded-md border bg-muted/20 p-2">
-                  {secondaryDraft.map((line) => (
-                    <Badge
+              <div className="flex flex-wrap gap-1.5 rounded-md border bg-muted/20 p-2 min-h-10">
+                {secondaryDraft.map((line) => {
+                  const count = (lineProductDraft[line] || []).length
+                  const active = activeProductLine === line
+                  return (
+                    <button
                       key={line}
-                      variant="secondary"
-                      className="gap-1 bg-slate-100 text-slate-800"
+                      type="button"
+                      className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-sm ${
+                        active
+                          ? 'border-teal-500 bg-teal-100 text-teal-900'
+                          : 'border-transparent bg-slate-100 text-slate-800 hover:bg-slate-200'
+                      }`}
+                      onClick={() => setActiveProductLine(line)}
+                      disabled={saving}
                     >
                       {line}
-                      <button
-                        type="button"
-                        className="rounded-full hover:bg-muted"
+                      <span className="text-[11px] text-muted-foreground">{count}</span>
+                      <span
+                        role="button"
+                        tabIndex={0}
+                        className="rounded-full p-0.5 hover:bg-muted"
                         aria-label={`移除产品线 ${line}`}
-                        onClick={() => toggleSecondaryDraft(line)}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          toggleSecondaryDraft(line)
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault()
+                            e.stopPropagation()
+                            toggleSecondaryDraft(line)
+                          }
+                        }}
                       >
                         <X className="h-3 w-3" />
-                      </button>
-                    </Badge>
-                  ))}
-                </div>
-              )}
+                      </span>
+                    </button>
+                  )
+                })}
+                {secondaryDraft.length === 0 && (
+                  <span className="text-xs text-muted-foreground py-1">先添加或勾选产品线</span>
+                )}
+              </div>
               {domainOptions.filter((d) => d !== mainDomain.trim() && !secondaryDraft.includes(d)).length > 0 && (
                 <div className="space-y-1">
                   <p className="text-[11px] text-muted-foreground">或勾选已有名称作为产品线</p>
-                  <div className="grid max-h-40 gap-1 overflow-y-auto sm:grid-cols-2">
+                  <div className="grid max-h-28 gap-1 overflow-y-auto sm:grid-cols-2">
                     {domainOptions
                       .filter((d) => d !== mainDomain.trim() && !secondaryDraft.includes(d))
                       .map((d) => (
@@ -1118,6 +1231,7 @@ export default function MBusinessDomainSection({
                         >
                           <Checkbox
                             checked={false}
+                            disabled={saving}
                             onCheckedChange={() => toggleSecondaryDraft(d)}
                           />
                           <span className="text-sm">{d}</span>
@@ -1127,13 +1241,74 @@ export default function MBusinessDomainSection({
                 </div>
               )}
             </div>
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <Label className="text-xs">
+                  3. 选择产品
+                  {activeProductLine ? `（归入「${activeProductLine}」）` : ''}
+                </Label>
+                {activeProductLine && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-7 text-xs"
+                    disabled={saving || products.length === 0}
+                    onClick={toggleAllLineProducts}
+                  >
+                    {(lineProductDraft[activeProductLine] || []).length === products.length
+                      ? '取消全选'
+                      : '全选'}
+                  </Button>
+                )}
+              </div>
+              {!activeProductLine ? (
+                <p className="text-sm text-muted-foreground rounded-md border border-dashed py-8 text-center">
+                  请先点选上方一条产品线，再勾选要归入的产品
+                </p>
+              ) : (
+                <div className="max-h-64 space-y-1 overflow-y-auto rounded-md border p-2">
+                  {products.map((p) => {
+                    const checked = (lineProductDraft[activeProductLine] || []).includes(p.id)
+                    return (
+                      <label
+                        key={p.id}
+                        className="flex cursor-pointer items-start gap-2 rounded px-2 py-1.5 hover:bg-muted/50"
+                      >
+                        <Checkbox
+                          checked={checked}
+                          disabled={saving}
+                          onCheckedChange={() => toggleLineProduct(p.id)}
+                          className="mt-0.5"
+                        />
+                        <span className="text-sm leading-snug min-w-0">
+                          <span className="font-medium">{p.name}</span>
+                          <span className="block text-xs text-muted-foreground">
+                            当前：{getProductDomainName(p)}
+                          </span>
+                        </span>
+                      </label>
+                    )
+                  })}
+                  {products.length === 0 && (
+                    <p className="text-sm text-muted-foreground text-center py-6">暂无产品</p>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setCreateMainOpen(false)}>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={saving}
+              onClick={() => setCreateMainOpen(false)}
+            >
               取消
             </Button>
-            <Button type="button" onClick={handleCreateMain} disabled={saving}>
-              {mainDomainOrigin ? '保存' : '创建'}
+            <Button type="button" onClick={() => void handleCreateMain()} disabled={saving}>
+              {saving ? '保存中…' : (mainDomainOrigin ? '保存' : '创建')}
             </Button>
           </DialogFooter>
         </DialogContent>
