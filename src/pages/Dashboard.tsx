@@ -52,6 +52,63 @@ const GRAIN_OPTIONS: { value: ReceiptGrain; label: string }[] = [
   { value: "year", label: "年" },
 ];
 
+function pad2(n: number) {
+  return String(n).padStart(2, "0");
+}
+
+/** 基准日控件展示值：跟随统计粒度 */
+function referenceControlValue(grain: ReceiptGrain, ymd: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd);
+  if (!m) return ymd;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  if (grain === "day") return ymd;
+  if (grain === "month") return `${m[1]}-${m[2]}`;
+  if (grain === "year") return m[1];
+  // week: ISO week (周一为一周起始，与看板一致)
+  const date = new Date(year, month - 1, day, 12);
+  const tmp = new Date(date);
+  const dayNum = tmp.getDay() || 7;
+  tmp.setDate(tmp.getDate() + 4 - dayNum);
+  const isoYear = tmp.getFullYear();
+  const yearStart = new Date(isoYear, 0, 1, 12);
+  const week = Math.ceil((((tmp.getTime() - yearStart.getTime()) / 86400000) + 1) / 7);
+  return `${isoYear}-W${pad2(week)}`;
+}
+
+/** 控件回写为 YYYY-MM-DD，供聚合使用 */
+function referenceFromControl(grain: ReceiptGrain, value: string, fallbackYmd: string): string {
+  const v = (value || "").trim();
+  if (!v) return fallbackYmd;
+  if (grain === "day") return v.slice(0, 10);
+  if (grain === "month") {
+    const mm = /^(\d{4})-(\d{2})$/.exec(v);
+    return mm ? `${mm[1]}-${mm[2]}-01` : fallbackYmd;
+  }
+  if (grain === "year") {
+    const yy = /^(\d{4})$/.exec(v);
+    return yy ? `${yy[1]}-01-01` : fallbackYmd;
+  }
+  // week: YYYY-Www → 该周周一
+  const wm = /^(\d{4})-W(\d{2})$/.exec(v);
+  if (!wm) return fallbackYmd;
+  const isoYear = Number(wm[1]);
+  const week = Number(wm[2]);
+  const jan4 = new Date(isoYear, 0, 4, 12);
+  const dayNum = jan4.getDay() || 7;
+  const monday = new Date(jan4);
+  monday.setDate(jan4.getDate() - dayNum + 1 + (week - 1) * 7);
+  return `${monday.getFullYear()}-${pad2(monday.getMonth() + 1)}-${pad2(monday.getDate())}`;
+}
+
+const GRAIN_REF_LABEL: Record<ReceiptGrain, string> = {
+  day: "基准日",
+  week: "基准周",
+  month: "基准月",
+  year: "基准年",
+};
+
 export default function Dashboard() {
   const {
     visibleSalesUnits: salesUnits,
@@ -206,13 +263,42 @@ export default function Dashboard() {
           ))}
         </div>
 
-        <span className="text-sm text-muted-foreground ml-1">基准日</span>
-        <Input
-          type="date"
-          className="w-40 h-9"
-          value={referenceDate}
-          onChange={(e) => setReferenceDate(e.target.value.slice(0, 10))}
-        />
+        <span className="text-sm text-muted-foreground ml-1">{GRAIN_REF_LABEL[grain]}</span>
+        {grain === "day" && (
+          <Input
+            type="date"
+            className="w-40 h-9"
+            value={referenceControlValue("day", referenceDate)}
+            onChange={(e) => setReferenceDate(referenceFromControl("day", e.target.value, referenceDate))}
+          />
+        )}
+        {grain === "week" && (
+          <Input
+            type="week"
+            className="w-44 h-9"
+            value={referenceControlValue("week", referenceDate)}
+            onChange={(e) => setReferenceDate(referenceFromControl("week", e.target.value, referenceDate))}
+          />
+        )}
+        {grain === "month" && (
+          <Input
+            type="month"
+            className="w-40 h-9"
+            value={referenceControlValue("month", referenceDate)}
+            onChange={(e) => setReferenceDate(referenceFromControl("month", e.target.value, referenceDate))}
+          />
+        )}
+        {grain === "year" && (
+          <Input
+            type="number"
+            className="w-28 h-9"
+            min={2000}
+            max={2100}
+            step={1}
+            value={referenceControlValue("year", referenceDate)}
+            onChange={(e) => setReferenceDate(referenceFromControl("year", e.target.value, referenceDate))}
+          />
+        )}
 
         <Building2 className="ml-2 h-5 w-5 text-blue-600" />
         <span className="text-sm font-medium">销售单位</span>
