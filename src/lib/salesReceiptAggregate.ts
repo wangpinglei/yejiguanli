@@ -2,7 +2,7 @@
 
 import { roundMoney } from '@/lib/format'
 import { normalizeSaleDate } from '@/lib/salesDuplicate'
-import { getUnitShareAmount } from '@/lib/saleCollaborators'
+import { getPersonShareAmount, getSaleSharesInUnit, getUnitShareAmount } from '@/lib/saleCollaborators'
 import type { Personnel, SalesRecord } from '@/types'
 
 export type ReceiptGrain = 'day' | 'week' | 'month' | 'year'
@@ -366,6 +366,56 @@ export function buildUnitReceiptRanking(
     .map(([unitId, { amount, orderIds }]) => ({
       unitId,
       name: unitNames.get(unitId) || unitId,
+      amount: roundMoney(amount),
+      count: orderIds.size,
+    }))
+    .sort((a, b) => {
+      if (b.amount !== a.amount) return b.amount - a.amount
+      if (b.count !== a.count) return b.count - a.count
+      return a.name.localeCompare(b.name, 'zh-CN')
+    })
+}
+
+/** 所选单位范围内，本期各销售人员业绩（实收份额），周期与看板日/周/月/年一致 */
+export function buildPersonnelReceiptRanking(
+  records: SalesRecord[],
+  unitFilterIds: string[],
+  startDate: string,
+  endDate: string,
+  personnel: Personnel[],
+): Array<{ personnelId: string; name: string; amount: number; count: number }> {
+  const unitSet = new Set(unitFilterIds)
+  const map = new Map<string, { amount: number; orderIds: Set<string>; fallbackName: string }>()
+  const nameById = new Map(personnel.map((p) => [p.id, p.name]))
+
+  for (const sale of records) {
+    const day = normalizeSaleDate(sale.saleDate)
+    if (!day || day < startDate || day > endDate) continue
+    for (const unitId of unitFilterIds) {
+      if (!unitSet.has(unitId)) continue
+      const hits = getSaleSharesInUnit(sale, unitId, personnel)
+      for (const hit of hits) {
+        const amt = getPersonShareAmount(sale, hit.personId)
+        if (amt <= 0) continue
+        let row = map.get(hit.personId)
+        if (!row) {
+          row = {
+            amount: 0,
+            orderIds: new Set(),
+            fallbackName: hit.scaled.salesPersonName || hit.personId,
+          }
+          map.set(hit.personId, row)
+        }
+        row.amount += amt
+        row.orderIds.add(sale.id)
+      }
+    }
+  }
+
+  return Array.from(map.entries())
+    .map(([personnelId, { amount, orderIds, fallbackName }]) => ({
+      personnelId,
+      name: nameById.get(personnelId) || fallbackName,
       amount: roundMoney(amount),
       count: orderIds.size,
     }))

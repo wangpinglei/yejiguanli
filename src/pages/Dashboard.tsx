@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { usePermissions } from "@/hooks/usePermissions";
 import { formatCurrency, formatPercent } from "@/lib/format";
 import {
+  buildPersonnelReceiptRanking,
   buildSalesReceiptDashboard,
   buildSalesReceiptRows,
   buildUnitReceiptRanking,
@@ -17,6 +18,7 @@ import {
   Check,
   ShoppingCart,
   TrendingUp,
+  Users,
 } from "lucide-react";
 import {
   Card,
@@ -111,6 +113,24 @@ export default function Dashboard() {
       salesRecords,
       filterUnitIds,
       unitNameMap,
+      dashboard.current.startDate,
+      dashboard.current.endDate,
+      personnel,
+    ],
+  );
+
+  const personnelRanking = useMemo(
+    () =>
+      buildPersonnelReceiptRanking(
+        salesRecords,
+        filterUnitIds,
+        dashboard.current.startDate,
+        dashboard.current.endDate,
+        personnel,
+      ),
+    [
+      salesRecords,
+      filterUnitIds,
       dashboard.current.startDate,
       dashboard.current.endDate,
       personnel,
@@ -402,6 +422,46 @@ export default function Dashboard() {
       <Card>
         <CardHeader>
           <CardTitle className="text-base flex items-center gap-2">
+            <Users className="h-4 w-4" />
+            本期销售业绩
+          </CardTitle>
+          <CardDescription>
+            {dashboard.current.label}
+            {personnelRanking.length > 0
+              ? ` · 共 ${personnelRanking.length} 人`
+              : ""}
+            {" · 跟随上方日/周/月/年与销售单位筛选"}
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <div className="max-h-[min(50vh,420px)] space-y-2 overflow-y-auto">
+            {personnelRanking.length === 0 ? (
+              <p className="py-8 text-center text-sm text-muted-foreground">暂无销售业绩</p>
+            ) : (
+              personnelRanking.map((row, idx) => (
+                <div
+                  key={row.personnelId}
+                  className="flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-sm"
+                >
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="w-6 shrink-0 text-xs tabular-nums text-muted-foreground">
+                      {idx + 1}
+                    </span>
+                    <span className="truncate font-medium">{row.name}</span>
+                  </div>
+                  <span className="shrink-0 font-semibold text-blue-600">
+                    {formatCurrency(row.amount)}
+                  </span>
+                </div>
+              ))
+            )}
+          </div>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base flex items-center gap-2">
             <ShoppingCart className="h-4 w-4" />
             说明
           </CardTitle>
@@ -412,6 +472,7 @@ export default function Dashboard() {
             选全部单位时按整单实收汇总；选部分单位时与「销售记录」一致，按订单分业绩计入各单位份额（如
             四合院 等本单位分摊部分）。
           </p>
+          <p>「本期销售业绩」按所选单位汇总各销售人员实收份额，周期与上方统计粒度一致。</p>
         </CardContent>
       </Card>
     </div>
