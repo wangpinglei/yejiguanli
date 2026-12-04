@@ -432,78 +432,76 @@ export default function Dashboard() {
         </Card>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-        <Card className="lg:col-span-2">
-          <CardHeader>
-            <CardTitle className="text-base flex items-center gap-2">
-              <TrendingUp className="h-4 w-4" />
-              进款趋势
-            </CardTitle>
-            <CardDescription>
-              {grain === "day" && "近 30 日"}
-              {grain === "week" && "近 12 周（周一至周日）"}
-              {grain === "month" && "近 12 个月"}
-              {grain === "year" && "近 5 年"}
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <ResponsiveContainer width="100%" height={300}>
-              <BarChart data={chartData}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
-                <XAxis dataKey="label" tick={{ fontSize: 11 }} interval="preserveStartEnd" />
-                <YAxis
-                  tick={{ fontSize: 12 }}
-                  tickFormatter={(v) => `${(v / 10000).toFixed(0)}万`}
-                />
-                <Tooltip
-                  formatter={(value: number) => formatCurrency(value)}
-                  contentStyle={{ borderRadius: 8, border: "1px solid #e5e7eb", fontSize: 12 }}
-                />
-                <Bar dataKey="amount" name="进款" fill="#3b82f6" radius={[4, 4, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base flex items-center gap-2">
-              <Building2 className="h-4 w-4" />
-              本期各单位进款
-            </CardTitle>
-            <CardDescription>
-              {dashboard.current.label}
-              {unitRanking.length > 0
-                ? ` · 共 ${unitRanking.length} 个单位按进款排名`
-                : ""}
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <div className="max-h-[min(70vh,560px)] space-y-2 overflow-y-auto">
-              {unitRanking.length === 0 ? (
-                <p className="py-8 text-center text-sm text-muted-foreground">暂无数据</p>
-              ) : (
-                unitRanking.map((row, idx) => (
-                  <div
-                    key={row.unitId}
-                    className="flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-sm"
-                  >
-                    <div className="flex min-w-0 items-center gap-2">
-                      <span className="w-6 shrink-0 text-xs tabular-nums text-muted-foreground">
-                        {idx + 1}
-                      </span>
-                      <span className="truncate font-medium">{row.name}</span>
-                    </div>
-                    <span className="shrink-0 font-semibold text-blue-600">
-                      {formatCurrency(row.amount)}
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base flex items-center gap-2">
+            <Building2 className="h-4 w-4" />
+            本期各单位进款
+          </CardTitle>
+          <CardDescription>
+            {dashboard.current.label}
+            {unitRanking.length > 0
+              ? ` · 共 ${unitRanking.length} 个单位按进款排名`
+              : ""}
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          {unitRanking.length === 0 ? (
+            <p className="py-8 text-center text-sm text-muted-foreground">暂无数据</p>
+          ) : (
+            <div className="grid max-h-[min(50vh,420px)] grid-cols-1 gap-2 overflow-y-auto sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+              {unitRanking.map((row, idx) => (
+                <div
+                  key={row.unitId}
+                  className="flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-sm"
+                >
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="w-6 shrink-0 text-xs tabular-nums text-muted-foreground">
+                      {idx + 1}
                     </span>
+                    <span className="truncate font-medium">{row.name}</span>
                   </div>
-                ))
-              )}
+                  <span className="shrink-0 font-semibold text-blue-600">
+                    {formatCurrency(row.amount)}
+                  </span>
+                </div>
+              ))}
             </div>
-          </CardContent>
-        </Card>
-      </div>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base flex items-center gap-2">
+            <TrendingUp className="h-4 w-4" />
+            进款趋势
+          </CardTitle>
+          <CardDescription>
+            {grain === "day" && "近 30 日"}
+            {grain === "week" && "近 12 周（周一至周日）"}
+            {grain === "month" && "近 12 个月"}
+            {grain === "year" && "近 5 年"}
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <ResponsiveContainer width="100%" height={300}>
+            <BarChart data={chartData}>
+              <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
+              <XAxis dataKey="label" tick={{ fontSize: 11 }} interval="preserveStartEnd" />
+              <YAxis
+                tick={{ fontSize: 12 }}
+                tickFormatter={(v) => `${(v / 10000).toFixed(0)}万`}
+              />
+              <Tooltip
+                formatter={(value: number) => formatCurrency(value)}
+                contentStyle={{ borderRadius: 8, border: "1px solid #e5e7eb", fontSize: 12 }}
+              />
+              <Bar dataKey="amount" name="进款" fill="#3b82f6" radius={[4, 4, 0, 0]} />
+            </BarChart>
+          </ResponsiveContainer>
+        </CardContent>
+      </Card>
 
       <Card>
         <CardHeader>
@@ -520,11 +518,11 @@ export default function Dashboard() {
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <div className="max-h-[min(50vh,420px)] space-y-2 overflow-y-auto">
-            {personnelRanking.length === 0 ? (
-              <p className="py-8 text-center text-sm text-muted-foreground">暂无销售业绩</p>
-            ) : (
-              personnelRanking.map((row, idx) => (
+          {personnelRanking.length === 0 ? (
+            <p className="py-8 text-center text-sm text-muted-foreground">暂无销售业绩</p>
+          ) : (
+            <div className="grid max-h-[min(50vh,420px)] grid-cols-1 gap-2 overflow-y-auto sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+              {personnelRanking.map((row, idx) => (
                 <div
                   key={row.personnelId}
                   className="flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-sm"
@@ -539,9 +537,9 @@ export default function Dashboard() {
                     {formatCurrency(row.amount)}
                   </span>
                 </div>
-              ))
-            )}
-          </div>
+              ))}
+            </div>
+          )}
         </CardContent>
       </Card>
 
