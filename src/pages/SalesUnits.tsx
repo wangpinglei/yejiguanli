@@ -12,6 +12,7 @@ import {
   resolveSalaryCostAmounts,
 } from "@/lib/salaryEstimateCost";
 import { calcSaleSettlementIncome } from "@/lib/settlement";
+import { cn } from "@/lib/utils";
 import type { SalesUnit, SalesUnitStatus, SalesUnitTheater } from "@/types";
 import {
   getSalesUnitStatusLabel,
@@ -36,6 +37,8 @@ import {
   ArrowUpDown,
   CalendarDays,
   Layers,
+  Check,
+  ChevronsUpDown,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -76,50 +79,146 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
+import {
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from "@/components/ui/command";
 
 const NONE_PERSON = "__none__";
 /** 批量设置：保持原值不改 */
 const KEEP_VALUE = "__keep__";
 
-/** 从人员名单点选姓名（仅展示用，不开通账号） */
+/** 从人员名单点选姓名（可输入检索；仅展示用，不开通账号） */
 function PersonnelNameSelect({
   label,
   value,
   onChange,
   options,
+  clearLabel = "未指定",
+  allowClear = true,
+  leadingOptions = [],
 }: {
   label: string;
   value: string;
   onChange: (v: string) => void;
   options: string[];
+  clearLabel?: string;
+  allowClear?: boolean;
+  /** 置顶特殊项（如批量「不修改 / 清空」） */
+  leadingOptions?: { value: string; label: string }[];
 }) {
+  const [open, setOpen] = useState(false);
   const current = (value || "").trim();
+  const leadingValues = new Set(leadingOptions.map((o) => o.value));
   const names = Array.from(
     new Set([
       ...options.map((n) => n.trim()).filter(Boolean),
-      ...(current ? [current] : []),
+      ...(current && !leadingValues.has(current) ? [current] : []),
     ]),
   ).sort((a, b) => a.localeCompare(b, "zh-CN"));
+
+  const leadingMatch = leadingOptions.find((o) => o.value === value);
+  const displayText = leadingMatch
+    ? leadingMatch.label
+    : current
+      ? current
+      : clearLabel;
+  const isPlaceholder = !leadingMatch && !current;
 
   return (
     <div className="space-y-2">
       <Label>{label}</Label>
-      <Select
-        value={current || NONE_PERSON}
-        onValueChange={(v) => onChange(v === NONE_PERSON ? "" : v)}
-      >
-        <SelectTrigger>
-          <SelectValue placeholder={`请选择${label}`} />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value={NONE_PERSON}>未指定</SelectItem>
-          {names.map((name) => (
-            <SelectItem key={name} value={name}>
-              {name}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
+      <Popover modal open={open} onOpenChange={setOpen}>
+        <PopoverTrigger asChild>
+          <Button
+            type="button"
+            variant="outline"
+            role="combobox"
+            aria-expanded={open}
+            className="h-9 w-full justify-between font-normal"
+          >
+            <span className={cn("truncate", isPlaceholder && "text-muted-foreground")}>
+              {displayText}
+            </span>
+            <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent
+          align="start"
+          className="w-[var(--radix-popover-trigger-width)] p-0"
+        >
+          <Command>
+            <CommandInput placeholder="输入姓名检索…" />
+            <CommandList>
+              <CommandEmpty>无匹配人员</CommandEmpty>
+              <CommandGroup>
+                {leadingOptions.map((opt) => (
+                  <CommandItem
+                    key={opt.value}
+                    value={`${opt.label} ${opt.value}`}
+                    onSelect={() => {
+                      onChange(opt.value);
+                      setOpen(false);
+                    }}
+                  >
+                    <Check
+                      className={cn(
+                        "mr-2 h-4 w-4 shrink-0",
+                        value === opt.value ? "opacity-100" : "opacity-0",
+                      )}
+                    />
+                    {opt.label}
+                  </CommandItem>
+                ))}
+                {allowClear && (
+                  <CommandItem
+                    value={`${clearLabel} __clear__`}
+                    onSelect={() => {
+                      onChange("");
+                      setOpen(false);
+                    }}
+                  >
+                    <Check
+                      className={cn(
+                        "mr-2 h-4 w-4 shrink-0",
+                        !current && !leadingMatch ? "opacity-100" : "opacity-0",
+                      )}
+                    />
+                    {clearLabel}
+                  </CommandItem>
+                )}
+                {names.map((name) => (
+                  <CommandItem
+                    key={name}
+                    value={name}
+                    onSelect={() => {
+                      onChange(name);
+                      setOpen(false);
+                    }}
+                  >
+                    <Check
+                      className={cn(
+                        "mr-2 h-4 w-4 shrink-0",
+                        current === name ? "opacity-100" : "opacity-0",
+                      )}
+                    />
+                    {name}
+                  </CommandItem>
+                ))}
+              </CommandGroup>
+            </CommandList>
+          </Command>
+        </PopoverContent>
+      </Popover>
     </div>
   );
 }
@@ -912,50 +1011,30 @@ export default function SalesUnits() {
                 </SelectContent>
               </Select>
             </div>
-            <div className="space-y-2">
-              <Label>军工干部</Label>
-              <Select
-                value={batchForm.militaryCadreName}
-                onValueChange={(v) =>
-                  setBatchForm({ ...batchForm, militaryCadreName: v })
-                }
-              >
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={KEEP_VALUE}>不修改</SelectItem>
-                  <SelectItem value={NONE_PERSON}>清空</SelectItem>
-                  {allPersonnelNameOptions.map((name) => (
-                    <SelectItem key={name} value={name}>
-                      {name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-2">
-              <Label>组织部</Label>
-              <Select
-                value={batchForm.orgDeptName}
-                onValueChange={(v) =>
-                  setBatchForm({ ...batchForm, orgDeptName: v })
-                }
-              >
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={KEEP_VALUE}>不修改</SelectItem>
-                  <SelectItem value={NONE_PERSON}>清空</SelectItem>
-                  {allPersonnelNameOptions.map((name) => (
-                    <SelectItem key={name} value={name}>
-                      {name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
+            <PersonnelNameSelect
+              label="军工干部"
+              value={batchForm.militaryCadreName}
+              onChange={(v) =>
+                setBatchForm({ ...batchForm, militaryCadreName: v })
+              }
+              options={allPersonnelNameOptions}
+              allowClear={false}
+              leadingOptions={[
+                { value: KEEP_VALUE, label: "不修改" },
+                { value: NONE_PERSON, label: "清空" },
+              ]}
+            />
+            <PersonnelNameSelect
+              label="组织部"
+              value={batchForm.orgDeptName}
+              onChange={(v) => setBatchForm({ ...batchForm, orgDeptName: v })}
+              options={allPersonnelNameOptions}
+              allowClear={false}
+              leadingOptions={[
+                { value: KEEP_VALUE, label: "不修改" },
+                { value: NONE_PERSON, label: "清空" },
+              ]}
+            />
           </div>
           <DialogFooter>
             <Button
