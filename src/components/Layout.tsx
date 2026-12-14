@@ -72,6 +72,10 @@ const warehouseNavChildren: NavItem[] = [
   { path: "/sales-battle-report", label: "单位战报", icon: Swords, moduleKey: "sales_battle_report" },
 ];
 
+const warzoneNavChildren: NavItem[] = [
+  { path: "/warzone-complaints", label: "战区投诉", icon: Megaphone, moduleKey: "warzone_complaints" },
+];
+
 const unitProfitNavChildren: NavItem[] = [
   { path: "/business-analysis", label: "经营分析", icon: LineChart, moduleKey: "business_analysis" },
   { path: "/cost-management", label: "成本与收入录入", icon: Wallet, moduleKey: "cost_management" },
@@ -87,6 +91,15 @@ const navEntries: NavEntry[] = [
       label: "分仓管理",
       icon: Building2,
       children: warehouseNavChildren,
+    },
+  },
+  {
+    type: "group",
+    group: {
+      id: "warzone",
+      label: "战区管理",
+      icon: Swords,
+      children: warzoneNavChildren,
     },
   },
   {
@@ -235,8 +248,8 @@ function SidebarContent({
           <BarChart3 className="h-5 w-5 text-primary-foreground" />
         </div>
         <div>
-          <h1 className="text-sm font-bold text-white">业绩管理系统</h1>
-          <p className="text-xs text-white/50">Performance Manager</p>
+          <h1 className="text-sm font-bold text-white">柜柜战区管理系统</h1>
+          <p className="text-xs text-white/50">GuiGui Theater Manager</p>
         </div>
       </div>
 
@@ -312,7 +325,7 @@ function SidebarContent({
       </nav>
 
       <div className="border-t border-white/10 p-4">
-        <p className="text-xs text-white/40">© 2025 业绩管理系统</p>
+        <p className="text-xs text-white/40">© 2025 柜柜战区管理系统</p>
       </div>
     </div>
   );

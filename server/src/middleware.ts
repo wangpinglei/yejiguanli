@@ -1,7 +1,7 @@
 import type { Request, Response, NextFunction } from "express";
 import type { JwtPayload, UserRole } from "./types";
 import { getDb, rowToSalesRecord } from "./db";
-import { hasAnyEdit, hasModuleEdit, hasModuleView } from "./permissions";
+import { hasAnyEdit, hasModuleEdit, hasModuleView, isManualOnlyModule } from "./permissions";
 
 // ===================== 角色权限中间件 =====================
 
@@ -140,14 +140,11 @@ export function requireEditPermission(req: Request, res: Response, next: NextFun
   next();
 }
 
-/** 要求指定模块之一具备查看权限（超管放行） */
+/** 要求指定模块之一具备查看权限（manualOnly 模块超管也不放行） */
 export function requireModuleView(...keys: Array<import("./permissions").ModuleKey>) {
   return (req: Request, res: Response, next: NextFunction) => {
     if (!req.user) {
       return res.status(401).json({ error: "未登录" });
-    }
-    if (req.user.role === "superadmin") {
-      return next();
     }
     const ok = keys.some((key) =>
       hasModuleView(req.user!.permissions, key, req.user!.role),
@@ -159,16 +156,17 @@ export function requireModuleView(...keys: Array<import("./permissions").ModuleK
   };
 }
 
-/** 要求指定模块之一具备编辑权限（超管放行） */
+/** 要求指定模块之一具备编辑权限（manualOnly 模块超管也不放行） */
 export function requireModuleEdit(...keys: Array<import("./permissions").ModuleKey>) {
   return (req: Request, res: Response, next: NextFunction) => {
     if (!req.user) {
       return res.status(401).json({ error: "未登录" });
     }
-    if (req.user.role === "superadmin") {
+    const allManual = keys.every((key) => isManualOnlyModule(key));
+    if (!allManual && req.user.role === "superadmin") {
       return next();
     }
-    if (isReadOnly(req.user)) {
+    if (isReadOnly(req.user) && !allManual) {
       return res.status(403).json({ error: "当前账号为只读权限，无法编辑" });
     }
     const ok = keys.some((key) =>

@@ -590,6 +590,27 @@ function initSchema() {
       updated_by_id TEXT DEFAULT '',
       updated_at TEXT DEFAULT (datetime('now'))
     );
+
+    CREATE TABLE IF NOT EXISTS warzone_complaints (
+      id TEXT PRIMARY KEY,
+      target_type INTEGER NOT NULL DEFAULT 1,
+      target_dept_id TEXT,
+      target_dept_name TEXT DEFAULT '',
+      target_user_id TEXT,
+      target_user_name TEXT DEFAULT '',
+      content TEXT NOT NULL,
+      images TEXT,
+      complainant TEXT NOT NULL DEFAULT '',
+      status INTEGER NOT NULL DEFAULT 0,
+      create_time TEXT NOT NULL DEFAULT (datetime('now')),
+      update_time TEXT NOT NULL DEFAULT (datetime('now')),
+      source_id TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_warzone_complaints_create
+      ON warzone_complaints(create_time DESC);
+    CREATE INDEX IF NOT EXISTS idx_warzone_complaints_status
+      ON warzone_complaints(status);
+
   `);
 
   ensureColumns("activity_cost_rules", [

@@ -22,6 +22,7 @@ import HrManagement from "@/pages/HrManagement";
 import FinanceNotice from "@/pages/FinanceNotice";
 import Payroll from "@/pages/Payroll";
 import PayrollCommissionDetail from "@/pages/PayrollCommissionDetail";
+import WarzoneComplaints from "@/pages/WarzoneComplaints";
 import { usePermissions } from "@/hooks/usePermissions";
 import type { ReactNode } from "react";
 
@@ -44,6 +45,15 @@ function HrManageRoute({ children }: { children: ReactNode }) {
 function ProductSettlementRoute({ children }: { children: ReactNode }) {
   const { canView, isSuperadmin } = usePermissions();
   if (!isSuperadmin && !canView("product_settlement")) {
+    return <Navigate to="/" replace />;
+  }
+  return <>{children}</>;
+}
+
+function WarzoneComplaintsRoute({ children }: { children: ReactNode }) {
+  const { canView } = usePermissions();
+  // 战区投诉：无勾选即不可见（超管也不例外）
+  if (!canView("warzone_complaints")) {
     return <Navigate to="/" replace />;
   }
   return <>{children}</>;
@@ -87,6 +97,14 @@ export default function App() {
               <Route path="payroll/commission-detail" element={<PayrollCommissionDetail />} />
               <Route path="profit-analysis" element={<ProfitAnalysis />} />
               <Route path="sales-battle-report" element={<SalesBattleReport />} />
+              <Route
+                path="warzone-complaints"
+                element={
+                  <WarzoneComplaintsRoute>
+                    <WarzoneComplaints />
+                  </WarzoneComplaintsRoute>
+                }
+              />
               <Route
                 path="product-settlement"
                 element={

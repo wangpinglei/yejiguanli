@@ -13,6 +13,7 @@ export type ModuleKey =
   | "payroll"
   | "profit_analysis"
   | "sales_battle_report"
+  | "warzone_complaints"
   | "product_settlement"
   | "users";
 
@@ -30,6 +31,7 @@ const MODULE_KEYS: ModuleKey[] = [
   "sales_records",
   "activity_cost",
   "sales_battle_report",
+  "warzone_complaints",
   "personnel",
   "hr_management",
   "payroll",
@@ -46,7 +48,11 @@ const CONFIDENTIAL = new Set<ModuleKey>([
   "hr_management",
   "payroll",
   "product_settlement",
+  "warzone_complaints",
 ]);
+
+/** 仅手工勾选可见（含超管也不默认开放） */
+const MANUAL_ONLY = new Set<ModuleKey>(["warzone_complaints"]);
 
 const EDITABLE = new Set<ModuleKey>([
   "sales_units",
@@ -59,9 +65,14 @@ const EDITABLE = new Set<ModuleKey>([
   "payroll",
   "profit_analysis",
   "sales_battle_report",
+  "warzone_complaints",
   "product_settlement",
   "users",
 ]);
+
+export function isManualOnlyModule(key: ModuleKey): boolean {
+  return MANUAL_ONLY.has(key);
+}
 
 export function createEmptyPermissions(): UserPermissions {
   return MODULE_KEYS.reduce((acc, key) => {
@@ -72,7 +83,11 @@ export function createEmptyPermissions(): UserPermissions {
 
 export function createFullPermissions(): UserPermissions {
   return MODULE_KEYS.reduce((acc, key) => {
-    acc[key] = { view: true, edit: EDITABLE.has(key) };
+    if (MANUAL_ONLY.has(key)) {
+      acc[key] = { view: false, edit: false };
+    } else {
+      acc[key] = { view: true, edit: EDITABLE.has(key) };
+    }
     return acc;
   }, {} as UserPermissions);
 }
@@ -81,7 +96,7 @@ export function permissionsFromLegacyRole(role: string): UserPermissions {
   const empty = createEmptyPermissions();
   const viewAll = () => {
     MODULE_KEYS.forEach((key) => {
-      if (key === "users" || CONFIDENTIAL.has(key)) {
+      if (key === "users" || CONFIDENTIAL.has(key) || MANUAL_ONLY.has(key)) {
         empty[key] = { view: false, edit: false };
       } else {
         empty[key] = { view: true, edit: false };
@@ -94,7 +109,7 @@ export function permissionsFromLegacyRole(role: string): UserPermissions {
       return createFullPermissions();
     case "group_admin":
       MODULE_KEYS.forEach((key) => {
-        empty[key] = (key === "users" || CONFIDENTIAL.has(key))
+        empty[key] = (key === "users" || CONFIDENTIAL.has(key) || MANUAL_ONLY.has(key))
           ? { view: false, edit: false }
           : { view: true, edit: EDITABLE.has(key) };
       });
@@ -111,7 +126,7 @@ export function permissionsFromLegacyRole(role: string): UserPermissions {
     case "unit_leader":
     case "unit_manager":
       MODULE_KEYS.forEach((key) => {
-        if (key === "users" || CONFIDENTIAL.has(key)) {
+        if (key === "users" || CONFIDENTIAL.has(key) || MANUAL_ONLY.has(key)) {
           empty[key] = { view: false, edit: false };
         } else {
           empty[key] = { view: true, edit: EDITABLE.has(key) };
@@ -128,7 +143,20 @@ export function normalizePermissions(
   raw: (Partial<UserPermissions> & { products?: ModulePermission }) | null | undefined,
   role?: string
 ): UserPermissions {
-  if (role === "superadmin") return createFullPermissions();
+  if (role === "superadmin") {
+    const full = createFullPermissions();
+    if (raw && typeof raw === "object") {
+      for (const key of MANUAL_ONLY) {
+        const item = raw[key];
+        if (item) {
+          const edit = EDITABLE.has(key) ? Boolean(item.edit) : false;
+          const view = Boolean(item.view || edit);
+          full[key] = { view, edit };
+        }
+      }
+    }
+    return full;
+  }
   const base = permissionsFromLegacyRole(role || "user");
   if (!raw || typeof raw !== "object") return base;
   const result = createEmptyPermissions();
@@ -138,7 +166,7 @@ export function normalizePermissions(
       const edit = EDITABLE.has(key) ? Boolean(item.edit) : false;
       const view = Boolean(item.view || edit);
       result[key] = { view, edit };
-    } else if (CONFIDENTIAL.has(key)) {
+    } else if (CONFIDENTIAL.has(key) || MANUAL_ONLY.has(key)) {
       result[key] = { view: false, edit: false };
     } else {
       result[key] = base[key];
@@ -162,6 +190,9 @@ export function hasModuleEdit(
   key: ModuleKey,
   role?: string
 ): boolean {
+  if (MANUAL_ONLY.has(key)) {
+    return Boolean(perms?.[key]?.edit);
+  }
   if (role === "superadmin") return true;
   return Boolean(perms?.[key]?.edit);
 }
@@ -171,6 +202,9 @@ export function hasModuleView(
   key: ModuleKey,
   role?: string
 ): boolean {
+  if (MANUAL_ONLY.has(key)) {
+    return Boolean(perms?.[key]?.view || perms?.[key]?.edit);
+  }
   if (role === "superadmin") return true;
   return Boolean(perms?.[key]?.view || perms?.[key]?.edit);
 }

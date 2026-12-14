@@ -313,6 +313,45 @@ export type ActivityCostRulePayload = {
   } | null
 }
 
+export type WarzoneComplaintItem = {
+  id: string;
+  targetType: number;
+  targetDeptId: string | null;
+  targetDeptName: string;
+  targetUserId: string | null;
+  targetUserName: string;
+  content: string;
+  images: string[];
+  complainant: string;
+  status: number;
+  createTime: string;
+  updateTime: string;
+  sourceId?: string | null;
+};
+
+export const warzoneComplaintsApi = {
+  list: (params?: { page?: number; pageSize?: number; status?: string; q?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.page) qs.set("page", String(params.page));
+    if (params?.pageSize) qs.set("pageSize", String(params.pageSize));
+    if (params?.status !== undefined && params.status !== "") qs.set("status", params.status);
+    if (params?.q) qs.set("q", params.q);
+    const suffix = qs.toString() ? `?${qs}` : "";
+    return api.get<{
+      success: boolean;
+      total: number;
+      page: number;
+      pageSize: number;
+      list: WarzoneComplaintItem[];
+    }>(`/warzone-complaints${suffix}`);
+  },
+  setStatus: (id: string, status: number) =>
+    api.post<{ success: boolean; item: WarzoneComplaintItem }>(
+      `/warzone-complaints/${encodeURIComponent(id)}/status`,
+      { status },
+    ),
+};
+
 export const activityCostRulesApi = {
   list: () => api.get<{ rules: ActivityCostRulePayload[] }>('/activity-cost-rules'),
   save: (data: {

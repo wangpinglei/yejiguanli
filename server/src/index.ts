@@ -20,6 +20,7 @@ import payrollEntriesRoutes from "./routes/payrollEntries";
 import payrollUnitScoreRulesRoutes from "./routes/payrollUnitScoreRules";
 import commissionOrderAdjRoutes from "./routes/commissionOrderAdj";
 import activityCostRulesRoutes from "./routes/activityCostRules";
+import warzoneComplaintsRoutes from "./routes/warzoneComplaints";
 import { startFinanceNoticeScheduler, migrateFinanceNoticeTextColumn } from "./services/financeNotice";
 
 const app = express();
@@ -107,6 +108,9 @@ app.use("/api", commissionOrderAdjRoutes);
 
 app.use("/api", activityCostRulesRoutes);
 
+// 战区投诉（含公开提交；须在 extra 通配鉴权之前）
+app.use("/api/warzone-complaints", warzoneComplaintsRoutes);
+
 app.use("/api", extraRoutes);
 
 // ===================== 静态文件服务（生产环境） =====================
@@ -140,7 +144,7 @@ app.use((err: any, _req: express.Request, res: express.Response, _next: express.
 // 先监听端口，再初始化数据库：迁移/清洗失败不得导致进程退出、pm2 无限重启。
 const server = app.listen(Number(PORT), "0.0.0.0", () => {
   console.log(`\n========================================`);
-  console.log(`  业绩管理系统后端已启动`);
+  console.log(`  柜柜战区管理系统后端已启动`);
   console.log(`  API: http://localhost:${PORT}/api`);
   console.log(`  健康检查: http://localhost:${PORT}/api/health`);
   console.log(`  数据库: ${path.join(__dirname, "..", "data", "database.db")}`);
