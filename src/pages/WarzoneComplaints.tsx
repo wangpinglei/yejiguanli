@@ -74,7 +74,7 @@ export default function WarzoneComplaints() {
     <div className="space-y-4 p-4 lg:p-6">
       <PageHeader
         title="战区投诉"
-        description="仅权限分配中勾选「战区投诉」的账号可见 · 默认全员（含超管）不可见"
+        description="超管默认可见；普通账号须在权限分配中单独勾选「战区投诉」"
       />
 
       <div className="flex flex-wrap gap-2">

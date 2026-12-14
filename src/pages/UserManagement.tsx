@@ -43,12 +43,7 @@ function summarizePermissions(
   managedUnitIds: string[],
   unitNameMap: Record<string, string>
 ): string {
-  if (role === "superadmin") {
-    const warzoneOn = Boolean(perms.warzone_complaints?.view || perms.warzone_complaints?.edit);
-    return warzoneOn
-      ? "全部权限 · 全部单位 · 含战区投诉"
-      : "全部权限 · 全部单位 · 战区投诉未开";
-  }
+  if (role === "superadmin") return "全部权限 · 全部单位";
   const viewCount = MODULE_DEFS.filter((m) => perms[m.key]?.view).length;
   const editCount = MODULE_DEFS.filter((m) => perms[m.key]?.edit).length;
   const unitPart =
@@ -143,10 +138,7 @@ export default function UserManagement() {
         if (!checked) cur.edit = false;
       }
       next[key] = cur;
-      // 超管勾选「须单独勾选」模块时，不降级为普通账号
-      const keepSuper =
-        prev.isSuperadmin && isManualOnlyModule(key);
-      return { ...prev, permissions: next, isSuperadmin: keepSuper ? true : false };
+      return { ...prev, permissions: next, isSuperadmin: false };
     });
   }
 
@@ -203,9 +195,7 @@ export default function UserManagement() {
           edit: checked ? next[key].edit : false,
         };
       }
-      const keepSuper =
-        prev.isSuperadmin && keys.length > 0 && keys.every((k) => isManualOnlyModule(k));
-      return { ...prev, permissions: next, isSuperadmin: keepSuper ? true : false };
+      return { ...prev, permissions: next, isSuperadmin: false };
     });
   }
 
@@ -221,9 +211,7 @@ export default function UserManagement() {
           edit: checked,
         };
       }
-      const keepSuper =
-        prev.isSuperadmin && keys.length > 0 && keys.every((k) => isManualOnlyModule(k));
-      return { ...prev, permissions: next, isSuperadmin: keepSuper ? true : false };
+      return { ...prev, permissions: next, isSuperadmin: false };
     });
   }
 
@@ -265,20 +253,8 @@ export default function UserManagement() {
     }
 
     const role: UserRole = form.isSuperadmin ? "superadmin" : "user";
-    // 超管默认全开，但 manualOnly（如战区投诉）只认弹窗里的显式勾选
     const permissions = form.isSuperadmin
-      ? (() => {
-          const full = createFullPermissions();
-          for (const m of MODULE_DEFS) {
-            if (!isManualOnlyModule(m.key)) continue;
-            const item = form.permissions[m.key];
-            full[m.key] = {
-              view: Boolean(item?.view || item?.edit),
-              edit: m.canEdit ? Boolean(item?.edit) : false,
-            };
-          }
-          return full;
-        })()
+      ? createFullPermissions()
       : form.permissions;
     const managedUnitIds = form.isSuperadmin ? [] : form.managedUnitIds;
 
@@ -518,70 +494,10 @@ export default function UserManagement() {
               <Label htmlFor="is-superadmin" className="cursor-pointer font-normal">
                 <span className="font-medium">超级管理员</span>
                 <span className="mt-0.5 block text-xs text-muted-foreground">
-                  拥有全部模块与全部单位权限；「战区投诉」等须单独勾选模块仍要在下方手动开通
+                  拥有全部模块与全部单位权限
                 </span>
               </Label>
             </div>
-
-            {form.isSuperadmin && (
-              <div className="space-y-2">
-                <Label>须单独勾选的模块（超管也不默认开放）</Label>
-                <div className="rounded-lg border overflow-hidden">
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>功能模块</TableHead>
-                        <TableHead className="w-28 text-center">查看</TableHead>
-                        <TableHead className="w-28 text-center">编辑</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {MODULE_DEFS.filter((m) => isManualOnlyModule(m.key)).map((m) => {
-                        const perm = form.permissions[m.key];
-                        return (
-                          <TableRow key={m.key}>
-                            <TableCell className="text-sm">
-                              <div className="flex items-center gap-2">
-                                <span>{m.label}</span>
-                                <Badge
-                                  variant="outline"
-                                  className="border-amber-300 bg-amber-50 text-amber-800 text-[10px] font-normal"
-                                >
-                                  须单独勾选
-                                </Badge>
-                              </div>
-                            </TableCell>
-                            <TableCell className="text-center">
-                              <Checkbox
-                                checked={Boolean(perm?.view)}
-                                onCheckedChange={(v) =>
-                                  setModulePerm(m.key, "view", Boolean(v))
-                                }
-                              />
-                            </TableCell>
-                            <TableCell className="text-center">
-                              {m.canEdit ? (
-                                <Checkbox
-                                  checked={Boolean(perm?.edit)}
-                                  onCheckedChange={(v) =>
-                                    setModulePerm(m.key, "edit", Boolean(v))
-                                  }
-                                />
-                              ) : (
-                                <span className="text-xs text-muted-foreground">—</span>
-                              )}
-                            </TableCell>
-                          </TableRow>
-                        );
-                      })}
-                    </TableBody>
-                  </Table>
-                </div>
-                <p className="text-xs text-muted-foreground">
-                  勾选并保存后，侧栏才会出现「战区管理 → 战区投诉」。
-                </p>
-              </div>
-            )}
 
             {!form.isSuperadmin && (
               <div

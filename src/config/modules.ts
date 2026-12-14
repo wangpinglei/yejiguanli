@@ -25,6 +25,7 @@ const CONFIDENTIAL_MODULE_KEYS = new Set<ModuleKey>([
 ]);
 
 /** 仅手工勾选可见（含超管也不默认开放） */
+/** 普通账号须单独勾选；超管默认全开（见 hasModuleView） */
 const MANUAL_ONLY_MODULE_KEYS = new Set<ModuleKey>(["warzone_complaints"]);
 
 export interface ModulePermission {
@@ -86,7 +87,7 @@ export const MODULE_PERMISSION_GROUPS: ModulePermissionGroup[] = [
   {
     id: "warzone",
     label: "战区管理",
-    hint: "战区投诉（须单独勾选，默认全员含超管均不可见）",
+    hint: "战区投诉（普通账号须单独勾选；超管默认全部可见）",
     moduleKeys: ["warzone_complaints"],
   },
   {
@@ -140,12 +141,9 @@ export function createEmptyPermissions(): UserPermissions {
 }
 
 export function createFullPermissions(): UserPermissions {
+  // 超管模板：含 manualOnly（战区投诉）在内全部开放
   return MODULE_DEFS.reduce((acc, m) => {
-    if (MANUAL_ONLY_MODULE_KEYS.has(m.key)) {
-      acc[m.key] = { view: false, edit: false };
-    } else {
-      acc[m.key] = { view: true, edit: m.canEdit };
-    }
+    acc[m.key] = { view: true, edit: m.canEdit };
     return acc;
   }, {} as UserPermissions);
 }
@@ -205,19 +203,7 @@ export function normalizePermissions(
   role?: string
 ): UserPermissions {
   if (role === "superadmin") {
-    const full = createFullPermissions();
-    // 战区投诉等 manualOnly：超管也只认权限分配里的显式勾选
-    if (raw && typeof raw === "object") {
-      for (const key of MANUAL_ONLY_MODULE_KEYS) {
-        const item = raw[key];
-        if (item) {
-          const edit = Boolean(item.edit);
-          const view = Boolean(item.view || edit);
-          full[key] = { view, edit };
-        }
-      }
-    }
-    return full;
+    return createFullPermissions();
   }
   const base = permissionsFromLegacyRole(role || "user");
   if (!raw || typeof raw !== "object") return base;
@@ -248,18 +234,18 @@ export function normalizePermissions(
 }
 
 export function hasModuleView(perms: UserPermissions, key: ModuleKey, isSuperadmin?: boolean): boolean {
+  if (isSuperadmin) return true;
   if (MANUAL_ONLY_MODULE_KEYS.has(key)) {
     return Boolean(perms[key]?.view || perms[key]?.edit);
   }
-  if (isSuperadmin) return true;
   return Boolean(perms[key]?.view || perms[key]?.edit);
 }
 
 export function hasModuleEdit(perms: UserPermissions, key: ModuleKey, isSuperadmin?: boolean): boolean {
+  if (isSuperadmin) return true;
   if (MANUAL_ONLY_MODULE_KEYS.has(key)) {
     return Boolean(perms[key]?.edit);
   }
-  if (isSuperadmin) return true;
   return Boolean(perms[key]?.edit);
 }
 

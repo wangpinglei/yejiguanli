@@ -51,7 +51,7 @@ const CONFIDENTIAL = new Set<ModuleKey>([
   "warzone_complaints",
 ]);
 
-/** 仅手工勾选可见（含超管也不默认开放） */
+/** 仅手工勾选可见（普通账号；超管默认全部开放） */
 const MANUAL_ONLY = new Set<ModuleKey>(["warzone_complaints"]);
 
 const EDITABLE = new Set<ModuleKey>([
@@ -83,11 +83,7 @@ export function createEmptyPermissions(): UserPermissions {
 
 export function createFullPermissions(): UserPermissions {
   return MODULE_KEYS.reduce((acc, key) => {
-    if (MANUAL_ONLY.has(key)) {
-      acc[key] = { view: false, edit: false };
-    } else {
-      acc[key] = { view: true, edit: EDITABLE.has(key) };
-    }
+    acc[key] = { view: true, edit: EDITABLE.has(key) };
     return acc;
   }, {} as UserPermissions);
 }
@@ -144,18 +140,7 @@ export function normalizePermissions(
   role?: string
 ): UserPermissions {
   if (role === "superadmin") {
-    const full = createFullPermissions();
-    if (raw && typeof raw === "object") {
-      for (const key of MANUAL_ONLY) {
-        const item = raw[key];
-        if (item) {
-          const edit = EDITABLE.has(key) ? Boolean(item.edit) : false;
-          const view = Boolean(item.view || edit);
-          full[key] = { view, edit };
-        }
-      }
-    }
-    return full;
+    return createFullPermissions();
   }
   const base = permissionsFromLegacyRole(role || "user");
   if (!raw || typeof raw !== "object") return base;
@@ -190,10 +175,10 @@ export function hasModuleEdit(
   key: ModuleKey,
   role?: string
 ): boolean {
+  if (role === "superadmin") return true;
   if (MANUAL_ONLY.has(key)) {
     return Boolean(perms?.[key]?.edit);
   }
-  if (role === "superadmin") return true;
   return Boolean(perms?.[key]?.edit);
 }
 
@@ -202,10 +187,10 @@ export function hasModuleView(
   key: ModuleKey,
   role?: string
 ): boolean {
+  if (role === "superadmin") return true;
   if (MANUAL_ONLY.has(key)) {
     return Boolean(perms?.[key]?.view || perms?.[key]?.edit);
   }
-  if (role === "superadmin") return true;
   return Boolean(perms?.[key]?.view || perms?.[key]?.edit);
 }
 
