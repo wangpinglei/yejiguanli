@@ -410,6 +410,7 @@ function addTeamMgmtSheet(
       ctx.unitProductSettlements,
       ctx.performanceTargets,
       rule,
+      { personnel: ctx.personnel },
     )
     if (result.allocations.length === 0) {
       sheet.addRow([

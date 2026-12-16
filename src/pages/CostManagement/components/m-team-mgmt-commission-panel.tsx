@@ -142,10 +142,11 @@ export default function MTeamMgmtCommissionPanel({ selectedMonth }: Props) {
       unitProductSettlements,
       performanceTargets,
       ruleForCalc,
+      { personnel },
     )
   }, [
     activeUnitId, selectedMonth, salesRecords, unitProductSettlements,
-    performanceTargets, draft, existingRule,
+    performanceTargets, draft, existingRule, personnel,
   ])
 
   function updateDraft(next: Partial<DraftRule>) {
@@ -239,7 +240,7 @@ export default function MTeamMgmtCommissionPanel({ selectedMonth }: Props) {
           <div className="min-w-0">
             <h3 className="text-base font-semibold text-emerald-900">团队管理提成</h3>
             <p className="text-xs text-muted-foreground">
-              按单位实收（可排除产品）÷ 人员月目标合计算完成率，匹配档位后形成提成池，再按管理人员权重分摊
+              完成率与「单位战报」团队总完成率同口径（战报团队业绩 ÷ 战报目标），匹配档位后形成提成池，再按管理人员权重分摊
             </p>
           </div>
         </div>

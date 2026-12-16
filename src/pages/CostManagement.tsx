@@ -165,7 +165,8 @@ export default function CostManagement() {
     rules: teamMgmtCommissionRules,
     targets: performanceTargets,
     upsList: unitProductSettlements,
-  }), [teamMgmtCommissionRules, performanceTargets, unitProductSettlements]);
+    personnel,
+  }), [teamMgmtCommissionRules, performanceTargets, unitProductSettlements, personnel]);
 
   // ===================== 自动薪酬成本计算（按月度） =====================
   // 预测口径：满勤（请假小时不计），其他加减项仍计入

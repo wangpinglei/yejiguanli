@@ -231,12 +231,13 @@ function getPersonCostAllocationLabel(
 
 export default function PersonnelPage() {
   const { addPersonnel, updatePersonnel, deletePersonnel, mergePersonnel, transferPersonnel, refreshAll, products, monthlyAdjustments, productPersonCommissions, teamMgmtCommissionRules, performanceTargets, unitProductSettlements } = useData();
+  const { visiblePersonnel: personnel, visibleSalesUnits: salesUnits, visibleSalesRecords: salesRecords, canEditPersonnel, isReadOnly, role, canEditCost } = usePermissions();
   const teamMgmtContext = useMemo(() => ({
     rules: teamMgmtCommissionRules,
     targets: performanceTargets,
     upsList: unitProductSettlements,
-  }), [teamMgmtCommissionRules, performanceTargets, unitProductSettlements]);
-  const { visiblePersonnel: personnel, visibleSalesUnits: salesUnits, visibleSalesRecords: salesRecords, canEditPersonnel, isReadOnly, role, canEditCost } = usePermissions();
+    personnel,
+  }), [teamMgmtCommissionRules, performanceTargets, unitProductSettlements, personnel]);
   const [searchParams, setSearchParams] = useSearchParams();
   const [search, setSearch] = useState("");
   const [filterUnit, setFilterUnit] = useState(() => searchParams.get("unit") || "all");

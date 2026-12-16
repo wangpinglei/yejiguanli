@@ -51,6 +51,8 @@ export type TeamMgmtSalaryContext = {
   rules: TeamMgmtCommissionRule[];
   targets: PerformanceTarget[];
   upsList: UnitProductSettlement[];
+  /** 用于与单位战报对齐目标/完成率 */
+  personnel?: Personnel[];
 };
 
 // 每月法定计薪天数（中国劳动法标准）
@@ -996,6 +998,7 @@ export function calculateMonthlySalary(
         teamMgmtContext.upsList,
         teamMgmtContext.targets,
         teamMgmtContext.rules,
+        teamMgmtContext.personnel,
       )
     : 0;
 

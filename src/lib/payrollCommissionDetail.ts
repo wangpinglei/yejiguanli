@@ -328,6 +328,7 @@ export function buildPayrollCommissionDetail(options: {
     rules: teamMgmtRules,
     targets: performanceTargets,
     upsList: unitProductSettlements,
+    personnel,
   }
   const calc = calculateMonthlySalary(
     person,

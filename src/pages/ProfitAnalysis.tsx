@@ -95,7 +95,8 @@ export default function ProfitAnalysis() {
     rules: teamMgmtCommissionRules,
     targets: performanceTargets,
     upsList: visibleUnitProductSettlements,
-  }), [teamMgmtCommissionRules, performanceTargets, visibleUnitProductSettlements]);
+    personnel,
+  }), [teamMgmtCommissionRules, performanceTargets, visibleUnitProductSettlements, personnel]);
 
   const [searchParams] = useSearchParams();
   /** 空数组 = 全部单位 */

@@ -87,7 +87,8 @@ export default function ProductSettlement() {
     rules: teamMgmtCommissionRules,
     targets: performanceTargets,
     upsList,
-  }), [teamMgmtCommissionRules, performanceTargets, upsList]);
+    personnel,
+  }), [teamMgmtCommissionRules, performanceTargets, upsList, personnel]);
   const {
     visibleSalesUnits: units, visibleUnitProductSettlements: _upsVisible,
     canEditProduct, isReadOnly,

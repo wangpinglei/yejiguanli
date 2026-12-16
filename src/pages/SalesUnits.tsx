@@ -367,8 +367,9 @@ export default function SalesUnits() {
       rules: teamMgmtCommissionRules,
       targets: performanceTargets,
       upsList: visibleUnitProductSettlements,
+      personnel,
     }),
-    [teamMgmtCommissionRules, performanceTargets, visibleUnitProductSettlements],
+    [teamMgmtCommissionRules, performanceTargets, visibleUnitProductSettlements, personnel],
   )
 
   const monthOptions = useMemo(() => {

@@ -120,8 +120,9 @@ export default function BusinessAnalysis() {
       rules: teamMgmtCommissionRules,
       targets: performanceTargets,
       upsList: unitProductSettlements,
+      personnel,
     }),
-    [teamMgmtCommissionRules, performanceTargets, unitProductSettlements],
+    [teamMgmtCommissionRules, performanceTargets, unitProductSettlements, personnel],
   )
 
   const filterUnitIds = useMemo(() => {

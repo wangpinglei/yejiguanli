@@ -18,7 +18,7 @@ import {
   resolveUnitIdAt,
 } from '@/lib/unitAssignment'
 import type { Personnel, PerformanceTarget, SalesRecord, SaleCollaborator, UnitProductSettlement } from '@/types'
-import { isProductInPerformance } from '@/lib/teamMgmtCommission'
+import { isProductInPerformance } from '@/lib/unitProductFlags'
 
 export type PositionGroupMatch = {
   keyword: string

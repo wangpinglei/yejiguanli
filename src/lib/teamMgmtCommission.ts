@@ -1,11 +1,19 @@
+import { buildUnitBattleReport } from '@/lib/battleReport'
 import { getYearMonth } from '@/lib/format'
+import {
+  isProductInPerformance,
+  isProductInTeamMgmtBase,
+} from '@/lib/unitProductFlags'
 import type {
   PerformanceTarget,
+  Personnel,
   SalesRecord,
   TeamMgmtCommissionRule,
   TeamMgmtCommissionTier,
   UnitProductSettlement,
 } from '@/types'
+
+export { isProductInPerformance, isProductInTeamMgmtBase }
 
 function filterSalesByMonth(records: SalesRecord[], yearMonth?: string): SalesRecord[] {
   if (!yearMonth) return records
@@ -18,32 +26,7 @@ export const DEFAULT_TEAM_MGMT_TIERS: TeamMgmtCommissionTier[] = [
   { minCompletionPercent: 100, commissionRatePercent: 2 },
 ]
 
-/** 产品是否计入团队管理提成基数（无配置视为参与） */
-export function isProductInTeamMgmtBase(
-  upsList: UnitProductSettlement[],
-  productId: string,
-  unitId: string,
-): boolean {
-  const ups = upsList.find(
-    (x) => x.productId === productId && x.salesUnitId === unitId,
-  )
-  return !(ups?.excludeFromTeamMgmt)
-}
-
-/** 产品是否计入战报业绩汇入（无配置视为参与） */
-export function isProductInPerformance(
-  upsList: UnitProductSettlement[],
-  productId: string,
-  unitId: string,
-): boolean {
-  if (!productId || !unitId) return true
-  const ups = upsList.find(
-    (x) => x.productId === productId && x.salesUnitId === unitId,
-  )
-  return !(ups?.excludeFromPerformance)
-}
-
-/** 单位当月可计实收（排除不参与产品） */
+/** 单位当月可计实收（按开单单位；仅作无人员档案时的回退） */
 export function calcTeamMgmtEligibleSales(
   unitId: string,
   salesRecords: SalesRecord[],
@@ -60,7 +43,7 @@ export function calcTeamMgmtEligibleSales(
     .reduce((sum, s) => sum + (s.totalAmount || 0), 0)
 }
 
-/** 单位月目标 = 该单位当月人员个人目标合计 */
+/** 单位月目标 = 该单位当月人员个人目标合计（回退；优先用战报目标） */
 export function getUnitMonthTarget(
   targets: PerformanceTarget[],
   unitId: string,
@@ -98,9 +81,14 @@ export type TeamMgmtCommissionResult = {
   allocations: { personnelId: string; weight: number; amount: number }[]
 }
 
+export type CalcUnitTeamMgmtOptions = {
+  /** 传入后与单位战报共用目标、团队业绩与完成率口径 */
+  personnel?: Personnel[]
+}
+
 /**
- * 计算某单位当月团队管理提成池及按权重分摊
- * 无人员目标合计时完成率=0、池=0
+ * 计算某单位当月团队管理提成池及按权重分摊。
+ * 有 personnel 时：完成率/目标/可计实收与「单位战报」团队总完成率口径一致。
  */
 export function calcUnitTeamMgmtCommission(
   unitId: string,
@@ -109,14 +97,36 @@ export function calcUnitTeamMgmtCommission(
   upsList: UnitProductSettlement[],
   targets: PerformanceTarget[],
   rule?: TeamMgmtCommissionRule,
+  options?: CalcUnitTeamMgmtOptions,
 ): TeamMgmtCommissionResult {
-  const eligibleSales = calcTeamMgmtEligibleSales(
-    unitId, salesRecords, upsList, yearMonth,
-  )
-  const targetAmount = getUnitMonthTarget(targets, unitId, yearMonth)
-  const completionPercent = targetAmount > 0
-    ? (eligibleSales / targetAmount) * 100
-    : 0
+  let eligibleSales: number
+  let targetAmount: number
+  let completionPercent: number
+
+  if (options?.personnel && options.personnel.length > 0) {
+    const battle = buildUnitBattleReport({
+      salesUnitId: unitId,
+      salesUnitName: '',
+      yearMonth,
+      personnel: options.personnel,
+      salesRecords,
+      performanceTargets: targets,
+      matchPositionLabel: () => null,
+      upsList,
+    })
+    eligibleSales = battle.teamTotal
+    targetAmount = battle.effectiveTeamTarget
+    completionPercent = battle.effectiveTeamCompletionRate
+  } else {
+    eligibleSales = calcTeamMgmtEligibleSales(
+      unitId, salesRecords, upsList, yearMonth,
+    )
+    targetAmount = getUnitMonthTarget(targets, unitId, yearMonth)
+    completionPercent = targetAmount > 0
+      ? (eligibleSales / targetAmount) * 100
+      : 0
+  }
+
   const tier = matchTeamMgmtTier(rule?.tiers || [], completionPercent)
   const commissionRatePercent = targetAmount > 0
     ? (tier.commissionRatePercent || 0)
@@ -149,12 +159,19 @@ export function getPersonTeamMgmtCommission(
   upsList: UnitProductSettlement[],
   targets: PerformanceTarget[],
   rules: TeamMgmtCommissionRule[],
+  personnel?: Personnel[],
 ): number {
   if (!yearMonth) return 0
   const rule = rules.find((r) => r.salesUnitId === unitId)
   if (!rule) return 0
   const result = calcUnitTeamMgmtCommission(
-    unitId, yearMonth, salesRecords, upsList, targets, rule,
+    unitId,
+    yearMonth,
+    salesRecords,
+    upsList,
+    targets,
+    rule,
+    { personnel },
   )
   return result.allocations.find((a) => a.personnelId === personnelId)?.amount || 0
 }
