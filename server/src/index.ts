@@ -98,6 +98,9 @@ app.use("/api", syncOrdersRoutes);
 // 单位战报（钉钉推送用，X-API-Key，无需登录）
 app.use("/api", battleReportRoutes);
 
+// 战区投诉（含公开提交；须在 financeNotice/payroll/extra 等 /api 通配鉴权之前）
+app.use("/api/warzone-complaints", warzoneComplaintsRoutes);
+
 app.use("/api", financeNoticeRoutes);
 
 app.use("/api", payrollEntriesRoutes);
@@ -107,9 +110,6 @@ app.use("/api", payrollUnitScoreRulesRoutes);
 app.use("/api", commissionOrderAdjRoutes);
 
 app.use("/api", activityCostRulesRoutes);
-
-// 战区投诉（含公开提交；须在 extra 通配鉴权之前）
-app.use("/api/warzone-complaints", warzoneComplaintsRoutes);
 
 app.use("/api", extraRoutes);
 
