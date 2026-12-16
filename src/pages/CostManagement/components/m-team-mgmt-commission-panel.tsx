@@ -305,45 +305,52 @@ export default function MTeamMgmtCommissionPanel({ selectedMonth }: Props) {
 
           <div className="space-y-4">
             {preview && (
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <Card>
-                  <CardContent className="p-3">
-                    <p className="text-xs text-muted-foreground flex items-center gap-1">
-                      <Calculator className="h-3 w-3" />可计实收
-                    </p>
-                    <p className="text-base font-semibold text-emerald-700">
-                      {formatCurrency(preview.eligibleSales)}
-                    </p>
-                  </CardContent>
-                </Card>
-                <Card>
-                  <CardContent className="p-3">
-                    <p className="text-xs text-muted-foreground">月目标 / 完成率</p>
-                    <p className="text-base font-semibold">
-                      {preview.targetAmount > 0
-                        ? `${formatCurrency(preview.targetAmount)} · ${preview.completionPercent.toFixed(1)}%`
-                        : '无目标（池=0）'}
-                    </p>
-                  </CardContent>
-                </Card>
-                <Card>
-                  <CardContent className="p-3">
-                    <p className="text-xs text-muted-foreground flex items-center gap-1">
-                      <Percent className="h-3 w-3" />适用比例
-                    </p>
-                    <p className="text-base font-semibold text-violet-700">
-                      {preview.commissionRatePercent}%
-                    </p>
-                  </CardContent>
-                </Card>
-                <Card>
-                  <CardContent className="p-3">
-                    <p className="text-xs text-muted-foreground">提成池</p>
-                    <p className="text-base font-semibold text-amber-700">
-                      {formatCurrency(preview.pool)}
-                    </p>
-                  </CardContent>
-                </Card>
+              <div className="space-y-2">
+                <p className="text-xs text-emerald-800 bg-emerald-100/80 border border-emerald-200 rounded-lg px-3 py-2">
+                  {selectedMonth} 核算月指标已与「单位战报」同步：团队业绩、月目标、完成率同口径，工资核算按此分摊。
+                </p>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <Card>
+                    <CardContent className="p-3">
+                      <p className="text-xs text-muted-foreground flex items-center gap-1">
+                        <Calculator className="h-3 w-3" />战报团队业绩
+                      </p>
+                      <p className="text-base font-semibold text-emerald-700">
+                        {formatCurrency(preview.eligibleSales)}
+                      </p>
+                    </CardContent>
+                  </Card>
+                  <Card>
+                    <CardContent className="p-3">
+                      <p className="text-xs text-muted-foreground">战报月目标</p>
+                      <p className="text-base font-semibold">
+                        {preview.targetAmount > 0
+                          ? formatCurrency(preview.targetAmount)
+                          : '无目标（池=0）'}
+                      </p>
+                    </CardContent>
+                  </Card>
+                  <Card>
+                    <CardContent className="p-3">
+                      <p className="text-xs text-muted-foreground flex items-center gap-1">
+                        <Percent className="h-3 w-3" />战报完成率 / 适用比例
+                      </p>
+                      <p className="text-base font-semibold text-violet-700">
+                        {preview.targetAmount > 0
+                          ? `${preview.completionPercent.toFixed(1)}% · ${preview.commissionRatePercent}%`
+                          : `— · ${preview.commissionRatePercent}%`}
+                      </p>
+                    </CardContent>
+                  </Card>
+                  <Card>
+                    <CardContent className="p-3">
+                      <p className="text-xs text-muted-foreground">提成池（本月）</p>
+                      <p className="text-base font-semibold text-amber-700">
+                        {formatCurrency(preview.pool)}
+                      </p>
+                    </CardContent>
+                  </Card>
+                </div>
               </div>
             )}
 
@@ -355,6 +362,19 @@ export default function MTeamMgmtCommissionPanel({ selectedMonth }: Props) {
                       <span className="text-muted-foreground">管理人员：</span>
                       {managerSummary}
                     </p>
+                    {preview && preview.allocations.length > 0 ? (
+                      <p>
+                        <span className="text-muted-foreground">{selectedMonth} 分摊：</span>
+                        {preview.allocations
+                          .map((a) => {
+                            const name =
+                              personnel.find((p) => p.id === a.personnelId)?.name
+                              || a.personnelId
+                            return `${name} ${formatCurrency(a.amount)}`
+                          })
+                          .join('；')}
+                      </p>
+                    ) : null}
                     <p>
                       <span className="text-muted-foreground">完成率档位：</span>
                       {tierSummary || '未配置'}

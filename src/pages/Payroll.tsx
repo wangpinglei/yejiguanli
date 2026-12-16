@@ -42,6 +42,7 @@ import {
 } from '@/lib/api'
 import { hydrateCommissionOrderAdjScopes } from '@/lib/commissionOrderAdj'
 import { formatCurrency, formatDateTime, formatDisplayPersonName } from '@/lib/format'
+import { calcUnitTeamMgmtCommission } from '@/lib/teamMgmtCommission'
 import { downloadPayrollWorkbook } from '@/lib/payrollExport'
 import {
   calcPayrollRow,
@@ -317,6 +318,31 @@ export default function Payroll() {
     () => salesUnits.filter((u) => scopeUnitIds.includes(u.id)),
     [salesUnits, scopeUnitIds],
   )
+
+  /** 核算月各单位管理提成指标（与战报同口径，供页面同步展示） */
+  const teamMgmtMonthMetrics = useMemo(() => {
+    return scopedUnits.map((unit) => {
+      const rule = teamMgmtCommissionRules.find((r) => r.salesUnitId === unit.id)
+      const result = calcUnitTeamMgmtCommission(
+        unit.id,
+        yearMonth,
+        salesRecords,
+        unitProductSettlements,
+        performanceTargets,
+        rule,
+        { personnel },
+      )
+      return { unit, rule, result }
+    })
+  }, [
+    scopedUnits,
+    yearMonth,
+    salesRecords,
+    unitProductSettlements,
+    performanceTargets,
+    teamMgmtCommissionRules,
+    personnel,
+  ])
 
   const filterUnitName = useMemo(
     () => scopedUnits.find((u) => u.id === filterUnitId)?.name || '',
@@ -1253,6 +1279,88 @@ export default function Payroll() {
               尚未选择单位，请先在上方勾选并点「去核算工资」。
             </p>
           ) : (
+            <>
+          {teamMgmtMonthMetrics.length > 0 && (
+            <div className="rounded-xl border-2 border-emerald-200 bg-emerald-50/50 p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-sm font-semibold text-emerald-900">
+                    {yearMonth} 团队管理提成（与单位战报同步）
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    战报团队业绩 ÷ 战报月目标 = 完成率；下表金额已计入各人「团队管理提成」列
+                  </p>
+                </div>
+                <Link
+                  to="/cost-management#section-team-commission"
+                  className="text-xs text-emerald-700 underline-offset-2 hover:underline"
+                >
+                  去配置规则
+                </Link>
+              </div>
+              <div className="overflow-x-auto rounded-md border bg-white">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>单位</TableHead>
+                      <TableHead className="text-right">战报团队业绩</TableHead>
+                      <TableHead className="text-right">战报月目标</TableHead>
+                      <TableHead className="text-right">完成率</TableHead>
+                      <TableHead className="text-right">适用比例</TableHead>
+                      <TableHead className="text-right">提成池</TableHead>
+                      <TableHead>本月分摊</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {teamMgmtMonthMetrics.map(({ unit, rule, result }) => (
+                      <TableRow key={unit.id}>
+                        <TableCell className="font-medium">
+                          {unit.name}
+                          {!rule ? (
+                            <Badge
+                              variant="outline"
+                              className="ml-2 text-[10px] text-muted-foreground"
+                            >
+                              未配置
+                            </Badge>
+                          ) : null}
+                        </TableCell>
+                        <TableCell className="text-right tabular-nums">
+                          {money(result.eligibleSales)}
+                        </TableCell>
+                        <TableCell className="text-right tabular-nums">
+                          {result.targetAmount > 0 ? money(result.targetAmount) : '—'}
+                        </TableCell>
+                        <TableCell className="text-right tabular-nums">
+                          {result.targetAmount > 0
+                            ? `${result.completionPercent.toFixed(1)}%`
+                            : '—'}
+                        </TableCell>
+                        <TableCell className="text-right tabular-nums text-violet-700">
+                          {result.commissionRatePercent}%
+                        </TableCell>
+                        <TableCell className="text-right tabular-nums font-medium text-amber-700">
+                          {money(result.pool)}
+                        </TableCell>
+                        <TableCell className="text-xs text-muted-foreground max-w-[220px]">
+                          {result.allocations.length === 0
+                            ? '—'
+                            : result.allocations
+                                .map((a) => {
+                                  const name =
+                                    personnel.find((p) => p.id === a.personnelId)?.name
+                                    || a.personnelId
+                                  return `${name} ${money(a.amount)}`
+                                })
+                                .join('；')}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
+            </div>
+          )}
             <div id="payroll-month-table" className="overflow-x-auto rounded-md border">
               <Table>
                 <TableHeader>
@@ -2203,6 +2311,7 @@ export default function Payroll() {
                 </TableBody>
               </Table>
             </div>
+            </>
           )}
 
           {rows.length > 0 && (
