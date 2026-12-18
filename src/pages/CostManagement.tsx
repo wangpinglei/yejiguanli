@@ -25,6 +25,7 @@ import {
   sumPayrollPayableByUnit,
 } from "@/lib/payrollCalc";
 import { personBelongsToUnitInMonth } from "@/lib/unitAssignment";
+import { getPersonIdsWithSalesInUnit } from "@/lib/saleCollaborators";
 import { calcSaleInternalSalesCommissionPreview, calcSalePersonCommissionPreview } from "@/lib/commissionReward";
 import {
   findUnitForCost,
@@ -202,12 +203,15 @@ export default function CostManagement() {
     const unitNameMap = new Map(salesUnits.map((u) => [u.id, u.name]));
     const rows = [];
 
+    const monthSales = filterByMonth(salesRecords, selectedMonth);
     for (const unitId of unitIds) {
-      const people = personnel.filter(
-        (p) =>
+      const salesPersonIds = getPersonIdsWithSalesInUnit(monthSales, unitId, personnel);
+      const people = personnel.filter((p) => {
+        const belongs =
           isPersonnelOnDutyInMonth(p, selectedMonth) &&
-          personBelongsToUnitInMonth(p, unitId, selectedMonth),
-      );
+          personBelongsToUnitInMonth(p, unitId, selectedMonth);
+        return belongs || salesPersonIds.has(p.id);
+      });
       for (const person of people) {
         // 仅纳入工资表已保存录入的人员（最终确认口径）
         if (!entries[person.id]) continue;
@@ -220,6 +224,10 @@ export default function CostManagement() {
           productPersonCommissions,
           teamMgmtContext,
           unitId,
+          {
+            allPersonnel: personnel,
+            internalSalesRecords: salesRecords,
+          },
         );
         const commission =
           (calc.personalCommission || 0) +

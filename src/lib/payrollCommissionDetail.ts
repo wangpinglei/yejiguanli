@@ -339,6 +339,10 @@ export function buildPayrollCommissionDetail(options: {
     productPersonCommissions,
     teamMgmtContext,
     unitId,
+    {
+      allPersonnel: personnel,
+      internalSalesRecords: salesRecords,
+    },
   )
   const systemPersonalTotal = roundMoney(calc.personalCommission || 0)
   const internalTotal = roundMoney(calc.internalSalesCommission || 0)

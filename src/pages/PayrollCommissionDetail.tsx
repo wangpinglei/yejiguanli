@@ -328,7 +328,7 @@ export default function PayrollCommissionDetail() {
         </Card>
         <Card>
           <CardHeader className="pb-2">
-            <CardDescription>内部销售 + 团队管理</CardDescription>
+            <CardDescription>内部销售/分销奖金 + 团队管理</CardDescription>
             <CardTitle className="text-xl text-emerald-700">
               {formatCurrency(detail.internalTotal + detail.teamMgmtTotal)}
             </CardTitle>

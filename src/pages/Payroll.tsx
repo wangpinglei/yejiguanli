@@ -100,6 +100,7 @@ import {
   isPersonnelOnDutyInMonth,
 } from '@/lib/salary'
 import { personBelongsToUnitInMonth } from '@/lib/unitAssignment'
+import { getPersonIdsWithSalesInUnit } from '@/lib/saleCollaborators'
 import {
   buildCommissionDetailPath,
   scrollToPayrollMonthTable,
@@ -724,13 +725,20 @@ export default function Payroll() {
     const unitNameMap = new Map(salesUnits.map((u) => [u.id, u.name]))
     const list: PayrollRowView[] = []
     const monthSales = filterByMonth(salesRecords, yearMonth)
+    const salaryCalcOptions = {
+      allPersonnel: personnel,
+      internalSalesRecords: salesRecords,
+    }
 
     for (const unit of scopedUnits) {
-      const people = personnel.filter(
-        (p) =>
+      const salesPersonIds = getPersonIdsWithSalesInUnit(monthSales, unit.id, personnel)
+      const people = personnel.filter((p) => {
+        const belongs =
           isPersonnelOnDutyInMonth(p, yearMonth) &&
-          personBelongsToUnitInMonth(p, unit.id, yearMonth),
-      )
+          personBelongsToUnitInMonth(p, unit.id, yearMonth)
+        // 分销/合作方即使当月已不在归属名单，只要本单位有业绩也要进工资表
+        return belongs || salesPersonIds.has(p.id)
+      })
 
       for (const person of people) {
         const calc = calculateMonthlySalary(
@@ -742,6 +750,7 @@ export default function Payroll() {
           productPersonCommissions,
           teamMgmtContext,
           unit.id,
+          salaryCalcOptions,
         )
         const commissionResolved = resolvePayrollCommissionTotal({
           personnelId: person.id,
@@ -991,7 +1000,7 @@ export default function Payroll() {
           <p>
             实发绩效 = 标准绩效 × (实际出勤 / 应出勤) × (考核分 / 100)
           </p>
-          <p>业绩提成 = 系统个人提成 + 内部销售提成 + 团队管理提成（只读）</p>
+          <p>业绩提成 = 个人提成（含分销人员本人提成） + 内部销售/分销奖金 + 团队管理提成（只读）</p>
           <p>非内部员工：应发 = 提成 + 其他加项 − 其他减项（不显示出勤/考核/固定薪酬）</p>
         </CardContent>
       </Card>
@@ -1078,7 +1087,7 @@ export default function Payroll() {
           )}
           {calcPhase === 'wizard' && entryMode === 'commission' && (
             <p className="rounded-md border border-violet-200 bg-violet-50 px-3 py-2 text-sm text-violet-900">
-              步骤 2/6 提成核对 — 系统按销售记录汇总，不在此录入。核对每人业绩与提成；有疑问点「查看明细」逐单调整，回写后合计与页脚「提成合计」一致。
+              步骤 2/6 提成核对 — 系统按销售记录汇总，不在此录入。个人提成含分销人员本人提成；内部销售含记到受益人的分销奖金。有疑问点「查看明细」逐单调整，回写后合计与页脚「提成合计」一致。
             </p>
           )}
           {calcPhase === 'wizard' && entryMode === 'score' && (
@@ -1400,7 +1409,7 @@ export default function Payroll() {
                     )}
                     {showPayrollCol(entryMode, 'commission') && (
                       <TableHead className="min-w-[88px] bg-violet-50/80 text-right">
-                        内部销售
+                        内部销售/分销奖金
                       </TableHead>
                     )}
                     {showPayrollCol(entryMode, 'commission') && (
