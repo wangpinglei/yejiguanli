@@ -58,14 +58,18 @@ import { salesRecordsApi, syncOrdersApi } from "@/lib/api";
 import type { SalesRecordsLocationState } from "@/lib/payrollNav";
 import { SyncOrderFailuresDialog } from "@/components/SyncOrderFailuresDialog";
 import {
+  SalesRecordsFilterBar,
+  type SalesFilterChip,
+} from "@/components/SalesRecordsFilterBar";
+import {
   buildSalesReconcileExportRows,
   buildSalesReconcilePersonSummary,
   downloadSalesOrderReconcileExcel,
 } from "@/lib/salesOrderReconcileExport";
 import type { SalesRecord } from "@/types";
 import {
-  Plus, Search, Pencil, Trash2, RefreshCw, CloudDownload, Upload, FileSpreadsheet,
-  CheckCircle2, AlertCircle, ChevronLeft, ChevronRight, Users, ZoomIn, Download,
+  Plus, Pencil, Trash2, RefreshCw, CloudDownload, Upload, FileSpreadsheet,
+  CheckCircle2, AlertCircle, ChevronLeft, ChevronRight, Users, ZoomIn,
   ArrowLeft,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -877,10 +881,6 @@ export default function SalesRecords() {
       }));
   }, [salesRecords]);
 
-  const hasCreatedFilter = Boolean(
-    createdFrom || createdTo || createdHourFrom || createdHourTo,
-  );
-
   const totalPages = Math.max(1, Math.ceil(filteredRecords.length / pageSize));
   const safePage = Math.min(page, totalPages);
   const pagedRecords = useMemo(() => {
@@ -1425,6 +1425,37 @@ export default function SalesRecords() {
     setCreatedHourTo("");
   }
 
+  function clearAllListFilters() {
+    setSearch("");
+    setFilterUnit("all");
+    setFilterPerson("all");
+    setFilterSync("all");
+    setFilterDomain("all");
+    setFilterProduct("all");
+    setFilterDuplicate("all");
+    setFilterActivity("all");
+    setDateFrom("");
+    setDateTo("");
+    setShowResignedPersonnel(false);
+    clearCreatedFilters();
+    clearSelection();
+  }
+
+  function viewImportBatchOnly() {
+    setSearch("");
+    setFilterUnit("all");
+    setFilterPerson("all");
+    setFilterDomain("all");
+    setFilterProduct("all");
+    setFilterDuplicate("all");
+    setFilterActivity("all");
+    setDateFrom("");
+    setDateTo("");
+    setFilterSync("manual");
+    clearSelection();
+    setPage(1);
+  }
+
   // 批量删除（含同步订单；重复筛选下每组仍保留 1 笔）
   const handleBatchDelete = async () => {
     try {
@@ -1461,6 +1492,7 @@ export default function SalesRecords() {
     try {
       const result = await syncOrdersApi.refreshFromSource();
       await refreshSyncedOrders();
+      refreshSyncFailureCount();
       let msg = result.message || "同步完成";
       if (result.errors?.length) {
         const preview = result.errors.slice(0, 3).join("；");
@@ -1470,6 +1502,7 @@ export default function SalesRecords() {
       alert(msg);
     } catch (error: unknown) {
       await refreshSyncedOrders();
+      refreshSyncFailureCount();
       alert(
         error instanceof Error
           ? error.message
@@ -1579,6 +1612,129 @@ export default function SalesRecords() {
   );
 
   const filterHintWeak = filterUnit === "all" && !dateFrom && !dateTo;
+
+  const activeFilterChips = useMemo((): SalesFilterChip[] => {
+    const chips: SalesFilterChip[] = [];
+    const keyword = search.trim();
+    if (keyword) {
+      chips.push({
+        key: "search",
+        label: `搜索 ${keyword}`,
+        onRemove: () => setSearch(""),
+      });
+    }
+    if (filterUnit !== "all") {
+      const unitName = salesUnits.find((u) => u.id === filterUnit)?.name || "已选单位";
+      chips.push({
+        key: "unit",
+        label: unitName,
+        onRemove: () => {
+          setFilterUnit("all");
+          setFilterPerson("all");
+        },
+      });
+    }
+    if (filterPerson !== "all") {
+      const personName = personnel.find((p) => p.id === filterPerson)?.name || "已选人员";
+      chips.push({
+        key: "person",
+        label: personName,
+        onRemove: () => setFilterPerson("all"),
+      });
+    }
+    if (dateFrom || dateTo) {
+      chips.push({
+        key: "saleDate",
+        label: `成交 ${dateFrom || "…"} 至 ${dateTo || "…"}`,
+        onRemove: () => {
+          setDateFrom("");
+          setDateTo("");
+        },
+      });
+    }
+    if (filterSync !== "all") {
+      chips.push({
+        key: "sync",
+        label: filterSync === "synced" ? "仅同步" : "仅手动",
+        onRemove: () => setFilterSync("all"),
+      });
+    }
+    if (filterDomain !== "all") {
+      chips.push({
+        key: "domain",
+        label: filterDomain === UNCATEGORIZED ? UNCATEGORIZED_LABEL : filterDomain,
+        onRemove: () => setFilterDomain("all"),
+      });
+    }
+    if (filterProduct !== "all") {
+      const productLabel =
+        productTypeOptions.find((opt) => opt.value === filterProduct)?.label || "已选产品";
+      chips.push({
+        key: "product",
+        label: productLabel,
+        onRemove: () => setFilterProduct("all"),
+      });
+    }
+    if (filterDuplicate !== "all") {
+      const duplicateLabel =
+        filterDuplicate === "duplicate"
+          ? "仅确定重复"
+          : filterDuplicate === "similar"
+            ? "仅疑似相似"
+            : "仅非重复";
+      chips.push({
+        key: "duplicate",
+        label: duplicateLabel,
+        onRemove: () => setFilterDuplicate("all"),
+      });
+    }
+    if (filterActivity !== "all") {
+      chips.push({
+        key: "activity",
+        label: filterActivity === "with" ? "已参加活动" : "未参加活动",
+        onRemove: () => setFilterActivity("all"),
+      });
+    }
+    if (createdHourFrom) {
+      chips.push({
+        key: "createdHour",
+        label: `批次 ${createdHourFrom.slice(0, 16)}`,
+        onRemove: clearCreatedFilters,
+      });
+    } else if (createdFrom || createdTo) {
+      chips.push({
+        key: "createdDate",
+        label: `录入 ${createdFrom || "…"} 至 ${createdTo || "…"}`,
+        onRemove: clearCreatedFilters,
+      });
+    }
+    if (showResignedPersonnel) {
+      chips.push({
+        key: "resigned",
+        label: "含离职人员",
+        onRemove: () => setShowResignedPersonnel(false),
+      });
+    }
+    return chips;
+  }, [
+    search,
+    filterUnit,
+    filterPerson,
+    dateFrom,
+    dateTo,
+    filterSync,
+    filterDomain,
+    filterProduct,
+    filterDuplicate,
+    filterActivity,
+    createdHourFrom,
+    createdFrom,
+    createdTo,
+    showResignedPersonnel,
+    salesUnits,
+    personnel,
+    productTypeOptions,
+  ]);
 
   async function handleExportReconcile() {
     if (filteredRecords.length === 0) {
@@ -2030,352 +2186,86 @@ export default function SalesRecords() {
         </div>
       )}
 
-      {/* 核对筛选条：先筛后导 */}
-      <div className="mb-4 space-y-3 rounded-xl border border-sky-200 bg-sky-50/40 p-3 shadow-sm">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="text-sm font-medium text-sky-900">
-            订单核对筛选
-            <span className="ml-2 font-normal text-sky-800/80">
-              先选单位/人员/成交日期，再导出与销售对账
-            </span>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Badge className="h-8 bg-white px-3 text-sm text-sky-900 border border-sky-200">
-              已筛选 {filteredRecords.length} 笔
-            </Badge>
-            <Badge
-              className="h-8 px-3 text-sm bg-blue-100 text-blue-800 border border-blue-200"
-              title={
-                filterPerson !== "all"
-                  ? "按当前人员份额合计（分业绩只计本人）"
-                  : filterUnit !== "all"
-                    ? "按当前单位份额合计（分业绩只计本单位，不含其他单位分摊）"
-                    : "当前列表实收合计"
-              }
-            >
-              {filterPerson !== "all"
-                ? "本人份额 "
-                : filterUnit !== "all"
-                  ? "本单位份额 "
-                  : "合计 "}
-              {formatCurrency(totalRevenue)}
-            </Badge>
-            <Badge
-              className="h-8 px-3 text-sm bg-violet-100 text-violet-800 border border-violet-200"
-              title="按人员管理「人×产品」个人提成+特殊奖励预估（比例不含月门槛）"
-            >
-              提成预估 {formatCurrency(totalCommission)}
-            </Badge>
-            <Button
-              type="button"
-              className="h-9 bg-sky-600 hover:bg-sky-700"
-              onClick={() => void handleExportReconcile()}
-              disabled={filteredRecords.length === 0}
-            >
-              <Download className="mr-1.5 h-4 w-4" />
-              导出订单核对
-            </Button>
-          </div>
-        </div>
-        {filterHintWeak && (
-          <p className="text-xs text-amber-800">
-            尚未选择单位或成交日期，导出范围可能过大；建议先筛再对账。
-          </p>
-        )}
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="relative flex-1 min-w-[16rem] max-w-sm">
-            <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              placeholder="搜索人员/产品/客户/订单号..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="h-10 border-sky-200 bg-white pl-10 text-base"
-            />
-          </div>
-          <Select value={filterUnit} onValueChange={(v) => { setFilterUnit(v); setFilterPerson("all"); }}>
-            <SelectTrigger className="h-10 w-44 border-sky-200 bg-white text-base font-medium">
-              <SelectValue placeholder="筛选单位" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">全部单位</SelectItem>
-              {salesUnits.map((u) => <SelectItem key={u.id} value={u.id}>{u.name}</SelectItem>)}
-            </SelectContent>
-          </Select>
-          <Select value={filterPerson} onValueChange={setFilterPerson}>
-            <SelectTrigger className="h-10 w-44 border-sky-200 bg-white text-base font-medium">
-              <SelectValue placeholder="筛选人员" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">全部人员</SelectItem>
-              {renderPersonnelSelectItems(availablePersonnel)}
-            </SelectContent>
-          </Select>
-          <label className="flex h-10 cursor-pointer items-center gap-2 whitespace-nowrap text-sm text-muted-foreground">
-            <Checkbox
-              checked={showResignedPersonnel}
-              onCheckedChange={(v) => setShowResignedPersonnel(v === true)}
-            />
-            显示离职
-          </label>
-          <Select value={filterSync} onValueChange={setFilterSync}>
-            <SelectTrigger className="h-10 w-40 border-sky-200 bg-white text-base">
-              <SelectValue placeholder="数据来源" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">全部来源</SelectItem>
-              <SelectItem value="synced">仅同步</SelectItem>
-              <SelectItem value="manual">仅手动</SelectItem>
-            </SelectContent>
-          </Select>
-          <Select value={filterDomain} onValueChange={setFilterDomain}>
-            <SelectTrigger className="h-10 w-44 border-sky-200 bg-white text-base">
-              <SelectValue placeholder="业务域" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">全部业务域</SelectItem>
-              {domainOptions.map((d) => (
-                <SelectItem key={d} value={d}>
-                  {d === UNCATEGORIZED ? UNCATEGORIZED_LABEL : d}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <Select value={filterProduct} onValueChange={setFilterProduct}>
-            <SelectTrigger className="h-10 min-w-[11rem] max-w-[14rem] border-sky-200 bg-white text-base">
-              <SelectValue placeholder="产品类型" />
-            </SelectTrigger>
-            <SelectContent className="max-h-[min(24rem,70vh)]">
-              <SelectItem value="all">全部产品类型</SelectItem>
-              {productTypeOptions.map((opt) => (
-                <SelectItem key={opt.value} value={opt.value}>
-                  {opt.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <Select
-            value={filterDuplicate}
-            onValueChange={(v) =>
-              setFilterDuplicate(v as "all" | "duplicate" | "similar" | "unique")
-            }
-          >
-            <SelectTrigger className="h-10 w-44 border-sky-200 bg-white text-base">
-              <SelectValue placeholder="重复信息" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">全部记录</SelectItem>
-              <SelectItem value="duplicate">仅确定重复</SelectItem>
-              <SelectItem value="similar">仅疑似相似</SelectItem>
-              <SelectItem value="unique">仅非重复</SelectItem>
-            </SelectContent>
-          </Select>
-          <div className="flex items-center gap-1.5 rounded-md border border-sky-200 bg-white px-2 py-0.5">
-            <span className="text-sm font-medium text-sky-900 whitespace-nowrap">成交日期</span>
-            <Input
-              type="date"
-              value={dateFrom}
-              max={dateTo || undefined}
-              onChange={(e) => setDateFrom(e.target.value)}
-              className="h-9 w-[150px] border-0 shadow-none text-base"
-            />
-            <span className="text-sm text-muted-foreground">至</span>
-            <Input
-              type="date"
-              value={dateTo}
-              min={dateFrom || undefined}
-              onChange={(e) => setDateTo(e.target.value)}
-              className="h-9 w-[150px] border-0 shadow-none text-base"
-            />
-            {(dateFrom || dateTo) && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="h-9 px-3 text-sm"
-                onClick={() => { setDateFrom(""); setDateTo(""); }}
-              >
-                清除
-              </Button>
-            )}
-          </div>
-          <div className="flex items-center gap-1.5 rounded-md border border-violet-200 bg-white px-2 py-0.5">
-            <span className="text-sm font-medium text-violet-900 whitespace-nowrap" title="手动录入或批量导入写入系统的时间">
-              录入时间
-            </span>
-            <Input
-              type="date"
-              value={createdFrom}
-              max={createdTo || undefined}
-              onChange={(e) => {
-                setCreatedFrom(e.target.value);
-                setCreatedHourFrom("");
-                setCreatedHourTo("");
-              }}
-              className="h-9 w-[150px] border-0 shadow-none text-base"
-            />
-            <span className="text-sm text-muted-foreground">至</span>
-            <Input
-              type="date"
-              value={createdTo}
-              min={createdFrom || undefined}
-              onChange={(e) => {
-                setCreatedTo(e.target.value);
-                setCreatedHourFrom("");
-                setCreatedHourTo("");
-              }}
-              className="h-9 w-[150px] border-0 shadow-none text-base"
-            />
-            {hasCreatedFilter && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="h-9 px-3 text-sm"
-                onClick={clearCreatedFilters}
-              >
-                清除
-              </Button>
-            )}
-          </div>
-          <Select
-            value={filterActivity}
-            onValueChange={(v: "all" | "with" | "without") => setFilterActivity(v)}
-          >
-            <SelectTrigger className="h-10 w-44 border-sky-200 bg-white text-base">
-              <SelectValue placeholder="是否参加活动" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">全部活动状态</SelectItem>
-              <SelectItem value="with">已参加活动</SelectItem>
-              <SelectItem value="without">未参加活动</SelectItem>
-            </SelectContent>
-          </Select>
-          {duplicateCountInFilters > 0 && (
-            <Button
-              type="button"
-              variant={filterDuplicate === "duplicate" ? "default" : "outline"}
-              size="sm"
-              className={
-                filterDuplicate === "duplicate"
-                  ? "h-10 rounded-full bg-orange-500 hover:bg-orange-600 text-white border-orange-500 text-sm"
-                  : "h-10 rounded-full border-orange-300 bg-orange-100 text-orange-800 hover:bg-orange-200 cursor-pointer text-sm"
-              }
-              onClick={handleToggleDuplicateFilter}
-              title={filterDuplicate === "duplicate" ? "点击取消重复筛选" : "点击筛选重复记录并批量操作"}
-            >
-              确定重复 {duplicateCountInFilters} 笔
-              {filterDuplicate === "duplicate" ? " · 已筛选" : " · 点击筛选"}
-            </Button>
-          )}
-          {similarCountInFilters > 0 && (
-            <Button
-              type="button"
-              variant={filterDuplicate === "similar" ? "default" : "outline"}
-              size="sm"
-              className={
-                filterDuplicate === "similar"
-                  ? "h-10 rounded-full bg-amber-500 hover:bg-amber-600 text-white border-amber-500 text-sm"
-                  : "h-10 rounded-full border-amber-300 bg-amber-100 text-amber-800 hover:bg-amber-200 cursor-pointer text-sm"
-              }
-              onClick={handleToggleSimilarFilter}
-              title={
-                filterDuplicate === "similar"
-                  ? "点击取消疑似相似筛选"
-                  : "一年内同客户、同产品、同实收（成交日可不同），请人工确认是否重复"
-              }
-            >
-              疑似相似 {similarCountInFilters} 笔
-              {filterDuplicate === "similar" ? " · 已筛选" : " · 点击筛选"}
-            </Button>
-          )}
-          <div className="ml-auto flex shrink-0 items-center">
-            <Button
-              type="button"
-              variant="outline"
-              className="h-10 border-rose-200 bg-white text-rose-900 hover:bg-rose-50"
-              onClick={() => setSyncFailuresOpen(true)}
-            >
-              <AlertCircle className="mr-1.5 h-4 w-4 text-rose-600" />
-              推送失败记录
-              {syncFailureTotal > 0 && (
-                <Badge className="ml-2 bg-rose-100 text-rose-800 hover:bg-rose-100">
-                  {syncFailureTotal}
-                </Badge>
-              )}
-            </Button>
-          </div>
-        </div>
-        {recentImportBatches.length > 0 && (
-          <div className="flex flex-wrap items-center gap-2 border-t border-sky-100 pt-2">
-            <span className="text-sm font-medium text-violet-900 whitespace-nowrap">
-              近期导入批次
-            </span>
-            <span className="text-xs text-muted-foreground">
-              按录入小时汇总（≥20 笔），点选后可「全选筛选结果」再批量删除
-            </span>
-            {recentImportBatches.map((batch) => {
-              const active =
-                createdHourFrom === batch.from && createdHourTo === batch.to;
-              return (
-                <Button
-                  key={batch.hourKey}
-                  type="button"
-                  size="sm"
-                  variant={active ? "default" : "outline"}
-                  className={
-                    active
-                      ? "h-8 rounded-full bg-violet-600 hover:bg-violet-700 text-white text-sm"
-                      : "h-8 rounded-full border-violet-200 bg-violet-50 text-violet-900 hover:bg-violet-100 text-sm"
-                  }
-                  onClick={() => {
-                    if (active) clearCreatedFilters();
-                    else applyImportBatchFilter(batch);
-                  }}
-                  title={`${batch.label} 录入的 ${batch.count} 笔手工/导入单`}
-                >
-                  {batch.label} · {batch.count} 笔
-                </Button>
-              );
-            })}
-          </div>
-        )}
-        {hasCreatedFilter && (
-          <div className="flex flex-wrap items-center gap-2 rounded-md border border-violet-200 bg-violet-50/70 px-3 py-2 text-sm text-violet-950">
-            <Badge className="bg-violet-100 text-violet-800">录入时间筛选中</Badge>
-            <span>
-              当前 {filteredRecords.length} 笔
-              {createdHourFrom
-                ? `（${createdHourFrom.slice(0, 16)} ~ ${createdHourTo.slice(11, 16)}）`
-                : createdFrom || createdTo
-                  ? `（${createdFrom || "…"} 至 ${createdTo || "…"}）`
-                  : ""}
-            </span>
-            {canEditSales && !isReadOnly && filteredRecords.length > 0 && (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                className="h-8 border-violet-300"
-                onClick={handleSelectAllFiltered}
-              >
-                全选这批 ({filteredRecords.length})
-              </Button>
-            )}
-            {canEditSales && !isReadOnly && selectedIds.size > 0 && (
-              <Button
-                type="button"
-                size="sm"
-                variant="destructive"
-                className="h-8"
-                onClick={() => setBatchDeleteOpen(true)}
-              >
-                <Trash2 className="mr-1 h-3.5 w-3.5" />
-                批量删除 ({selectedIds.size})
-              </Button>
-            )}
-          </div>
-        )}
-      </div>
+      <SalesRecordsFilterBar
+        filteredCount={filteredRecords.length}
+        revenuePrefix={
+          filterPerson !== "all"
+            ? "本人份额 "
+            : filterUnit !== "all"
+              ? "本单位份额 "
+              : "合计 "
+        }
+        revenueLabel={formatCurrency(totalRevenue)}
+        revenueTitle={
+          filterPerson !== "all"
+            ? "按当前人员份额合计（分业绩只计本人）"
+            : filterUnit !== "all"
+              ? "按当前单位份额合计（分业绩只计本单位，不含其他单位分摊）"
+              : "当前列表实收合计"
+        }
+        commissionLabel={formatCurrency(totalCommission)}
+        onExport={() => void handleExportReconcile()}
+        filterHintWeak={filterHintWeak}
+        search={search}
+        onSearchChange={setSearch}
+        filterUnit={filterUnit}
+        onFilterUnitChange={(v) => {
+          setFilterUnit(v);
+          setFilterPerson("all");
+        }}
+        salesUnits={salesUnits}
+        filterPerson={filterPerson}
+        onFilterPersonChange={setFilterPerson}
+        personnelSelectItems={renderPersonnelSelectItems(availablePersonnel)}
+        dateFrom={dateFrom}
+        dateTo={dateTo}
+        onDateFromChange={setDateFrom}
+        onDateToChange={setDateTo}
+        showResignedPersonnel={showResignedPersonnel}
+        onShowResignedChange={setShowResignedPersonnel}
+        filterSync={filterSync}
+        onFilterSyncChange={setFilterSync}
+        filterDomain={filterDomain}
+        onFilterDomainChange={setFilterDomain}
+        domainOptions={domainOptions}
+        filterProduct={filterProduct}
+        onFilterProductChange={setFilterProduct}
+        productTypeOptions={productTypeOptions}
+        filterDuplicate={filterDuplicate}
+        onFilterDuplicateChange={setFilterDuplicate}
+        createdFrom={createdFrom}
+        createdTo={createdTo}
+        onCreatedFromChange={(v) => {
+          setCreatedFrom(v);
+          setCreatedHourFrom("");
+          setCreatedHourTo("");
+        }}
+        onCreatedToChange={(v) => {
+          setCreatedTo(v);
+          setCreatedHourFrom("");
+          setCreatedHourTo("");
+        }}
+        filterActivity={filterActivity}
+        onFilterActivityChange={setFilterActivity}
+        duplicateCountInFilters={duplicateCountInFilters}
+        similarCountInFilters={similarCountInFilters}
+        onToggleDuplicate={handleToggleDuplicateFilter}
+        onToggleSimilar={handleToggleSimilarFilter}
+        syncFailureTotal={syncFailureTotal}
+        onOpenSyncFailures={() => setSyncFailuresOpen(true)}
+        recentImportBatches={recentImportBatches}
+        createdHourFrom={createdHourFrom}
+        createdHourTo={createdHourTo}
+        onApplyImportBatch={applyImportBatchFilter}
+        onClearCreatedFilters={clearCreatedFilters}
+        onViewBatchOnly={viewImportBatchOnly}
+        canEdit={canEditSales && !isReadOnly}
+        selectedCount={selectedIds.size}
+        onSelectAllBatch={handleSelectAllFiltered}
+        onBatchDelete={() => setBatchDeleteOpen(true)}
+        chips={activeFilterChips}
+        onClearAllFilters={clearAllListFilters}
+      />
 
       {filterDuplicate === "similar" && (
         <div className="mb-4 flex flex-wrap items-center gap-2 rounded-lg border border-amber-200 bg-amber-50/60 px-4 py-2.5">
